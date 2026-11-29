@@ -84,11 +84,24 @@ impl FileEntry {
         }
     }
 
+    /// Modification time as nanoseconds since 1970, or 0 when unknown. Used as part of file identity.
+    pub fn mtime_ns(&self) -> i64 {
+        mtime_ns_of(self.modified)
+    }
+
     /// The lowercase extension, or an empty string when there is none.
     pub fn extension_lossy(&self) -> String {
         match self.path.extension() {
             Some(ext) => ext.to_string_lossy().to_ascii_lowercase(),
             None => String::new(),
         }
+    }
+}
+
+/// Nanoseconds since 1970 for a time, or 0 when unknown or before 1970.
+pub fn mtime_ns_of(time: Option<SystemTime>) -> i64 {
+    match time.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
+        Some(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
+        None => 0,
     }
 }

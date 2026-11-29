@@ -20,9 +20,13 @@ const OPEN_FOLDER_KEY: &str = "ctrl-o";
 
 /// Registers the window's key bindings. Call once at startup.
 pub fn bind_keys(cx: &mut App) {
+    let context = Some("SortieWindow");
     cx.bind_keys([
-        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, Some("SortieWindow")),
-        KeyBinding::new("down", SelectNext, Some("SortieWindow")),
-        KeyBinding::new("up", SelectPrevious, Some("SortieWindow")),
+        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, context),
+        KeyBinding::new("down", SelectNext, context),
+        KeyBinding::new("up", SelectPrevious, context),
+        KeyBinding::new("p", MarkKeep, context),
+        KeyBinding::new("x", MarkReject, context),
+        KeyBinding::new("u", MarkUndecided, context),
     ]);
 }
