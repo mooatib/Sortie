@@ -1,0 +1,13 @@
+[package]
+name = "sortie-core"
+description = "Product logic for Sortie: scanning, sorting, decisions. Must not depend on GPUI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

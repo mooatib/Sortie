@@ -1,0 +1,5 @@
+[toolchain]
+# Matches the toolchain pinned by the zed commit we depend on for GPUI.
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]
