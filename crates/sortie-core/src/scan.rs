@@ -3,6 +3,7 @@
 //! Symlinks are never followed: they are counted and skipped. Errors on single entries
 //! are collected and the walk continues.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,12 @@ pub struct ScanResult {
 /// Lists the files under `root`. Blocking I/O: call it from a background thread.
 pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
     let mut result = ScanResult::default();
+    // Every folder identity read so far. A bind mount can point back up the tree, and
+    // without this set the walk would descend into it forever.
+    let mut visited: HashSet<(u64, u64)> = HashSet::new();
+    if let Ok(meta) = fs::metadata(root) {
+        first_visit(&mut visited, &meta);
+    }
     // A stack of folders still to read replaces recursion.
     let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
 
@@ -64,7 +71,7 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
             if file_type.is_symlink() {
                 result.skipped_symlinks += 1;
             } else if file_type.is_dir() {
-                if opts.include_subfolders {
+                if opts.include_subfolders && first_visit(&mut visited, &meta) {
                     pending.push(path);
                 }
             } else if file_type.is_file() {
@@ -74,6 +81,28 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
         }
     }
     result
+}
+
+/// Records a folder in `visited`. Returns true if it had not been seen before, so the walk
+/// should read it. On platforms without a folder identity, every folder counts as new.
+fn first_visit(visited: &mut HashSet<(u64, u64)>, meta: &fs::Metadata) -> bool {
+    match dir_identity(meta) {
+        Some(identity) => visited.insert(identity),
+        None => true,
+    }
+}
+
+/// The device and inode numbers that identify a folder on disk.
+#[cfg(unix)]
+fn dir_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// Folder identity is not available here, so the bind-mount guard does not apply.
+#[cfg(not(unix))]
+fn dir_identity(_meta: &fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(test)]
@@ -199,6 +228,16 @@ mod tests {
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].path.file_name(), Some(raw_name));
         assert!(result.errors.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_recorded_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let meta = fs::metadata(dir.path()).expect("metadata");
+        let mut visited = HashSet::new();
+        assert!(first_visit(&mut visited, &meta));
+        assert!(!first_visit(&mut visited, &meta));
     }
 
     #[cfg(unix)]

@@ -1,24 +1,17 @@
-//! The main window: left panel, viewer and right panel. Owns the scan and save lifecycle.
+//! The main window: left panel, viewer and right panel. Owns the scan lifecycle.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
-use gpui::{
-    Context, Entity, FocusHandle, PathPromptOptions, Subscription, Task, Window, div, prelude::*,
-    rgb,
-};
-use sortie_core::db::{self, load::decisions_for, load::pair_rows, writer::write_changes};
-use sortie_core::{Change, Decision, Filter, ScanOptions, Session, SortKey, scan};
+use gpui::{Context, Entity, FocusHandle, PathPromptOptions, Window, div, prelude::*, rgb};
+use sortie_core::sort::{SortOrder, sort_entries};
+use sortie_core::{ScanOptions, ScanResult, SortKey, scan};
 
 use crate::actions::{
-    MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectNext, SelectPrevious, SortByModified,
-    SortByName, SortBySize, SortByType, ToggleSubfolders,
+    OpenFolder, SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, SortByType,
+    ToggleSubfolders,
 };
 use crate::file_list::FileListView;
 use crate::{left_panel, right_panel};
-
-/// How long decisions are batched before they are written to the database.
-const FLUSH_DELAY: Duration = Duration::from_millis(500);
 
 /// Root view of the main window. Three columns; the viewer takes the remaining width.
 pub struct SortieWindow {
@@ -34,42 +27,19 @@ pub struct SortieWindow {
     error_count: usize,
     /// Number of symlinks skipped in the last scan.
     skipped_symlinks: usize,
-    /// A short message for the user: a picker failure, a save or load problem.
+    /// A short message for the user, such as a picker failure.
     notice: Option<String>,
-    /// Where decisions are stored. `None` means persistence is off.
-    db_path: Option<PathBuf>,
-    /// True while a debounced save is waiting to run.
-    flush_scheduled: bool,
+    /// True while the folder picker is open, so a second request is ignored.
+    picker_open: bool,
     list: Entity<FileListView>,
     focus: FocusHandle,
-    /// Saves pending decisions when the app quits.
-    _quit_hook: Subscription,
 }
 
 impl SortieWindow {
     /// Creates the window state and gives keyboard focus to the root.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, db_path: Option<PathBuf>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-
-        // On quit, write whatever is still waiting for the debounce timer.
-        let quit_hook = cx.on_app_quit(|this, cx| {
-            let save = this.save_pending(cx);
-            async move {
-                // The window is going away, so a failure can only go to the terminal.
-                if let Some(Err((_, message))) = match save {
-                    Some(save) => Some(save.await),
-                    None => None,
-                } {
-                    eprintln!("could not save decisions on quit: {message}");
-                }
-            }
-        });
-
-        let notice = match db_path {
-            Some(_) => None,
-            None => Some("No data folder found: decisions will not be saved.".to_string()),
-        };
         Self {
             folder: None,
             include_subfolders: false,
@@ -77,17 +47,19 @@ impl SortieWindow {
             scanning: false,
             error_count: 0,
             skipped_symlinks: 0,
-            notice,
-            db_path,
-            flush_scheduled: false,
+            notice: None,
+            picker_open: false,
             list: cx.new(|_cx| FileListView::new()),
             focus,
-            _quit_hook: quit_hook,
         }
     }
 
     /// Asks the user for a folder and scans it.
     pub fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker_open {
+            return;
+        }
+        self.picker_open = true;
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -95,7 +67,9 @@ impl SortieWindow {
             prompt: Some("Open folder".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let folder = match picked.await {
+            let answer = picked.await;
+            let _ = this.update(cx, |this, _cx| this.picker_open = false);
+            let folder = match answer {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None, // The user cancelled.
                 Ok(Err(err)) => {
@@ -127,25 +101,8 @@ impl SortieWindow {
         }
     }
 
-    /// Sets the decision of the selected file and queues a save.
-    fn mark(&mut self, decision: Decision, cx: &mut Context<Self>) {
-        let changed = self
-            .list
-            .update(cx, |list, cx| list.mark_selected(decision, cx));
-        if changed {
-            self.schedule_save(cx);
-        }
-    }
-
-    /// Shows only the files with the given decision, or all of them.
-    pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
-        self.list.update(cx, |list, cx| list.set_filter(filter, cx));
-    }
-
-    /// Starts a background scan, then loads the stored decisions for the folder.
-    ///
-    /// Decisions still waiting to be saved are written first, by the same background task,
-    /// so the load cannot miss them. The sort the list shows is applied to the new rows.
+    /// Starts a background scan. Sorting also happens on the background thread, using the
+    /// sort the list currently shows.
     fn start_scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.scan_generation += 1;
         let generation = self.scan_generation;
@@ -153,57 +110,47 @@ impl SortieWindow {
             include_subfolders: self.include_subfolders,
         };
         let (key, order) = self.list.read(cx).sort_state();
-        let previous_root = self.list.read(cx).session().root().to_path_buf();
-        let pending = self.list.update(cx, |list, _| list.take_pending());
-        let db_path = self.db_path.clone();
         self.folder = Some(folder.clone());
         self.scanning = true;
         self.notice = None;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = cx
+            let result = cx
                 .background_spawn(async move {
-                    let mut save_error = None;
-                    if let Some(db) = db_path.as_deref().filter(|_| !pending.is_empty())
-                        && let Err(message) = save_changes(db, &previous_root, &pending)
-                    {
-                        save_error = Some(message);
-                    }
-                    let mut result = scan(&folder, options);
-                    let entries = std::mem::take(&mut result.entries);
-                    let (decisions, load_error) =
-                        decisions_for(db_path.as_deref(), &folder, &entries);
-                    let mut session = Session::new(folder, pair_rows(entries, decisions));
-                    session.sort(key, order);
-                    ScanOutcome {
-                        session,
-                        errors: result.errors.len(),
-                        skipped_symlinks: result.skipped_symlinks,
-                        notice: save_error
-                            .map(|e| format!("Could not save earlier decisions: {e}"))
-                            .or_else(|| {
-                                load_error.map(|e| format!("Decisions could not be loaded: {e}"))
-                            }),
-                    }
+                    let mut result: ScanResult = scan(&folder, options);
+                    sort_entries(&mut result.entries, key, order);
+                    result
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| this.apply_scan(generation, outcome, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.apply_scan(generation, result, (key, order), cx)
+            });
         })
         .detach();
     }
 
-    /// Applies a finished scan, unless a newer scan has started since.
-    fn apply_scan(&mut self, generation: u64, outcome: ScanOutcome, cx: &mut Context<Self>) {
+    /// Applies a finished scan, unless a newer scan has started since. `used` is the sort the
+    /// scan was ordered with; if the user has changed the sort since, the rows are re-sorted.
+    fn apply_scan(
+        &mut self,
+        generation: u64,
+        mut result: ScanResult,
+        used: (SortKey, SortOrder),
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.scan_generation {
             return;
         }
         self.scanning = false;
-        self.error_count = outcome.errors;
-        self.skipped_symlinks = outcome.skipped_symlinks;
-        self.notice = outcome.notice;
+        self.error_count = result.errors.len();
+        self.skipped_symlinks = result.skipped_symlinks;
+        let current = self.list.read(cx).sort_state();
+        if current != used {
+            sort_entries(&mut result.entries, current.0, current.1);
+        }
         self.list
-            .update(cx, |list, cx| list.set_session(outcome.session, cx));
+            .update(cx, |list, cx| list.set_entries(result.entries, cx));
         cx.notify();
     }
 
@@ -215,54 +162,6 @@ impl SortieWindow {
     /// Sorts the list by `key`. Used by the sort actions.
     fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| list.sort_by(key, cx));
-    }
-
-    /// Starts a debounced save. Several decisions within `FLUSH_DELAY` share one write.
-    fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if self.flush_scheduled || self.db_path.is_none() {
-            return;
-        }
-        self.flush_scheduled = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FLUSH_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                this.flush_scheduled = false;
-                if let Some(save) = this.save_pending(cx) {
-                    this.finish_save(save, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Takes the queued changes and starts writing them in the background. The task returns
-    /// the changes back on failure, so they are not lost.
-    fn save_pending(&mut self, cx: &mut Context<Self>) -> Option<Task<SaveResult>> {
-        let db_path = self.db_path.clone()?;
-        let (changes, root) = self.list.update(cx, |list, _| {
-            let changes = list.take_pending();
-            (changes, list.session().root().to_path_buf())
-        });
-        if changes.is_empty() {
-            return None;
-        }
-        Some(cx.background_spawn(async move {
-            save_changes(&db_path, &root, &changes).map_err(|message| (changes, message))
-        }))
-    }
-
-    /// Waits for a save and, if it failed, puts its changes back and tells the user.
-    fn finish_save(&mut self, save: Task<SaveResult>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            if let Err((changes, message)) = save.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.list
-                        .update(cx, |list, _| list.restore_pending(changes));
-                    this.show_notice(format!("Could not save decisions: {message}"), cx);
-                });
-            }
-        })
-        .detach();
     }
 
     pub(crate) fn folder(&self) -> Option<&PathBuf> {
@@ -294,29 +193,9 @@ impl SortieWindow {
     }
 }
 
-/// What a background scan hands back to the window.
-struct ScanOutcome {
-    session: Session,
-    errors: usize,
-    skipped_symlinks: usize,
-    notice: Option<String>,
-}
-
-/// `Ok` when saved; `Err` carries the changes back with a message.
-type SaveResult = Result<(), (Vec<Change>, String)>;
-
-/// Opens the database and writes `changes` for `root`. Messages are plain text for the UI.
-fn save_changes(
-    db_path: &std::path::Path,
-    root: &std::path::Path,
-    changes: &[Change],
-) -> Result<(), String> {
-    let mut conn = db::open(db_path).map_err(|e| e.to_string())?;
-    write_changes(&mut conn, root, changes).map_err(|e| e.to_string())
-}
-
 impl Render for SortieWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.list.read(cx).selected_entry().cloned();
         div()
             .id("sortie-window")
             .key_context("SortieWindow")
@@ -338,15 +217,6 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &SelectPrevious, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_previous(cx));
             }))
-            .on_action(cx.listener(|this, _: &MarkKeep, _window, cx| {
-                this.mark(Decision::Keep, cx);
-            }))
-            .on_action(cx.listener(|this, _: &MarkReject, _window, cx| {
-                this.mark(Decision::Reject, cx);
-            }))
-            .on_action(cx.listener(|this, _: &MarkUndecided, _window, cx| {
-                this.mark(Decision::Undecided, cx);
-            }))
             .on_action(cx.listener(|this, _: &SortByName, _window, cx| {
                 this.sort_by(SortKey::Name, cx);
             }))
@@ -361,6 +231,6 @@ impl Render for SortieWindow {
             }))
             .child(left_panel::render(self, cx))
             .child(div().flex_1().h_full().min_w_0().child(self.list.clone()))
-            .child(right_panel::render(self.list.read(cx).selected().cloned()))
+            .child(right_panel::render(selected.as_ref()))
     }
 }
