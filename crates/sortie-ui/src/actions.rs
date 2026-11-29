@@ -11,6 +11,12 @@ actions!(
         SelectNext,
         /// Moves the selection one row up.
         SelectPrevious,
+        /// Marks the selected file Keep, then selects the next one.
+        MarkKeep,
+        /// Marks the selected file Reject, then selects the next one.
+        MarkReject,
+        /// Clears the decision of the selected file, then selects the next one.
+        MarkUndecided,
         /// Sorts by file name (press again to reverse).
         SortByName,
         /// Sorts by modification time (press again to reverse).

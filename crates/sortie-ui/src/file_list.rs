@@ -1,13 +1,15 @@
-//! The virtualized file list: rows, selection and sort state.
+//! The virtualized file list: visible rows, selection, sort and filter state.
+//! The rows themselves live in the core `Session`; this view only decides what to show.
+
+use std::ops::Range;
+use std::path::PathBuf;
 
 use gpui::{
     Context, Div, ScrollStrategy, Stateful, UniformListScrollHandle, Window, div, prelude::*, px,
     rgb, uniform_list,
 };
-use sortie_core::FileEntry;
 use sortie_core::format::{format_size, format_timestamp};
-use sortie_core::sort::{SortKey, SortOrder, sort_entries};
-use std::ops::Range;
+use sortie_core::{Decision, Filter, Row, Session, SortKey, SortOrder};
 
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
 const ROW_HEIGHT: f32 = 24.0;
@@ -15,54 +17,55 @@ const ROW_HEIGHT: f32 = 24.0;
 /// Width of the modified-time column. Wide enough for "YYYY-MM-DD HH:MM UTC".
 const MODIFIED_WIDTH: f32 = 170.0;
 
-/// Holds the scanned entries and draws them. Sorting happens here, on the UI thread: a
-/// comparison-only sort of tens of thousands of names takes milliseconds.
+/// Shows the session's rows through the current filter, sort and selection.
 pub struct FileListView {
-    entries: Vec<FileEntry>,
+    session: Session,
+    filter: Filter,
+    /// Indices into `session.rows()` of the rows that pass the filter, in display order.
+    visible: Vec<usize>,
+    /// The selected row, as an index into `session.rows()`. Stays stable across filter changes.
+    selected_row: Option<usize>,
     key: SortKey,
     order: SortOrder,
-    selected: Option<usize>,
     scroll: UniformListScrollHandle,
 }
 
 impl FileListView {
-    /// An empty list sorted by name.
+    /// An empty list sorted by name, showing every file.
     pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            session: Session::new(PathBuf::new(), Vec::new()),
+            filter: Filter::All,
+            visible: Vec::new(),
+            selected_row: None,
             key: SortKey::Name,
             order: SortOrder::Ascending,
-            selected: None,
             scroll: UniformListScrollHandle::new(),
         }
     }
 
-    /// The current sort column and direction. A scan uses it to sort its own results.
+    /// The current sort column and direction. A scan sorts its rows with it before they arrive.
     pub fn sort_state(&self) -> (SortKey, SortOrder) {
         (self.key, self.order)
     }
 
-    /// Replaces the entries with a scan result. The list takes ownership, so nothing is cloned.
-    pub fn set_entries(&mut self, entries: Vec<FileEntry>, cx: &mut Context<Self>) {
-        self.entries = entries;
-        self.selected = if self.entries.is_empty() {
-            None
-        } else {
-            Some(0)
-        };
+    /// The session behind the list.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// The filter currently applied.
+    pub fn filter(&self) -> Filter {
+        self.filter
+    }
+
+    /// Replaces the session after a scan. The session must already be sorted.
+    pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.session = session;
+        self.selected_row = None;
+        self.refresh_visible(Some(0));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
-    }
-
-    /// Number of files and their total size in bytes.
-    pub fn totals(&self) -> (usize, u64) {
-        let size = self.entries.iter().map(|e| e.size).sum();
-        (self.entries.len(), size)
-    }
-
-    /// The highlighted file, if any.
-    pub fn selected_entry(&self) -> Option<&FileEntry> {
-        self.selected.and_then(|ix| self.entries.get(ix))
     }
 
     /// Sorts by `key`. Choosing the current key again reverses the direction.
@@ -73,53 +76,123 @@ impl FileListView {
             SortOrder::Ascending
         };
         self.key = key;
-        // Keep the same file selected after it moves.
-        let selected_path = self.selected_entry().map(|e| e.path.clone());
-        sort_entries(&mut self.entries, self.key, self.order);
-        self.selected = selected_path
-            .and_then(|path| self.entries.iter().position(|e| e.path == path))
-            .or(if self.entries.is_empty() {
-                None
-            } else {
-                Some(0)
-            });
+        // Remember the selected file by path: its row index changes when the rows move.
+        let selected_path = self.selected().map(|row| row.entry.path.clone());
+        self.session.sort(self.key, self.order);
+        self.selected_row = selected_path.and_then(|path| {
+            self.session
+                .rows()
+                .iter()
+                .position(|row| row.entry.path == path)
+        });
+        let position = self.selected_position();
+        self.refresh_visible(position);
         cx.notify();
+    }
+
+    /// Shows only the rows that pass `filter`.
+    pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        let position = self.selected_position();
+        self.filter = filter;
+        self.refresh_visible(position);
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// Sets the decision of the selected file, then moves the selection to the next visible
+    /// file (auto-advance). Returns true if the decision changed.
+    pub fn mark_selected(&mut self, decision: Decision, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.selected_row else {
+            return false;
+        };
+        let position = self.selected_position();
+        let changed = self.session.set_decision(row, decision);
+        // The row may have left the filter. The next row then sits at the same position.
+        self.refresh_visible(position);
+        if let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len()) {
+            self.select_position(pos + 1, cx);
+        }
+        cx.notify();
+        changed
     }
 
     /// Moves the selection down one row, scrolling it into view.
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
-        let next = match self.selected {
-            Some(ix) if ix + 1 < self.entries.len() => ix + 1,
-            Some(ix) => ix,
+        let next = match self.selected_position() {
+            Some(pos) if pos + 1 < self.visible.len() => pos + 1,
+            Some(pos) => pos,
             None => 0,
         };
-        self.select(next, cx);
+        self.select_position(next, cx);
     }
 
     /// Moves the selection up one row, scrolling it into view.
     pub fn select_previous(&mut self, cx: &mut Context<Self>) {
-        let previous = self.selected.map_or(0, |ix| ix.saturating_sub(1));
-        self.select(previous, cx);
+        let previous = self
+            .selected_position()
+            .map_or(0, |pos| pos.saturating_sub(1));
+        self.select_position(previous, cx);
     }
 
-    fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.entries.len() {
-            return;
+    /// Takes the queued decision changes out of the session, for saving.
+    pub fn take_pending(&mut self) -> Vec<sortie_core::Change> {
+        self.session.take_pending()
+    }
+
+    /// Puts changes back after a failed save.
+    pub fn restore_pending(&mut self, changes: Vec<sortie_core::Change>) {
+        self.session.restore_pending(changes);
+    }
+
+    /// The selected row, if any.
+    pub fn selected(&self) -> Option<&Row> {
+        self.selected_row.and_then(|ix| self.session.rows().get(ix))
+    }
+
+    /// Position of the selected row within the visible rows.
+    fn selected_position(&self) -> Option<usize> {
+        let row = self.selected_row?;
+        self.visible.iter().position(|&visible| visible == row)
+    }
+
+    /// Recomputes the visible rows. If the selected row is hidden, selects the row at
+    /// `prefer_position` (clamped), so the selection stays near where it was.
+    fn refresh_visible(&mut self, prefer_position: Option<usize>) {
+        self.visible = self.session.visible(self.filter);
+        let still_visible = self
+            .selected_row
+            .is_some_and(|row| self.visible.contains(&row));
+        if !still_visible {
+            self.selected_row = prefer_position
+                .and_then(|pos| {
+                    self.visible
+                        .get(pos.min(self.visible.len().saturating_sub(1)))
+                })
+                .copied();
         }
-        self.selected = Some(ix);
-        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+    }
+
+    fn select_position(&mut self, position: usize, cx: &mut Context<Self>) {
+        let Some(&row) = self.visible.get(position) else {
+            return;
+        };
+        self.selected_row = Some(row);
+        self.scroll
+            .scroll_to_item(position, ScrollStrategy::Nearest);
         cx.notify();
     }
 
     /// Builds the rows for the visible range only.
     fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let selected = self.selected;
+        let selected = self.selected_position();
+        let rows = self.session.rows();
         range
-            .filter_map(|ix| {
-                let entry = self.entries.get(ix)?;
-                let is_selected = selected == Some(ix);
-                let row = div()
-                    .id(ix)
+            .filter_map(|position| {
+                let row = rows.get(*self.visible.get(position)?)?;
+                let is_selected = selected == Some(position);
+                let (decision_label, decision_color) = decision_style(row.decision);
+                let item = div()
+                    .id(position)
                     .flex()
                     .flex_row()
                     .w_full()
@@ -128,25 +201,31 @@ impl FileListView {
                     .px_2()
                     .text_sm()
                     .cursor_pointer()
-                    .when(is_selected, |row| row.bg(rgb(0x2d4f7c)))
-                    .hover(|row| row.bg(rgb(0x2a2a2a)))
+                    .when(is_selected, |item| item.bg(rgb(0x2d4f7c)))
+                    .hover(|item| item.bg(rgb(0x2a2a2a)))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.select(ix, cx);
+                        this.select_position(position, cx);
                     }))
                     .child(
                         div()
                             .flex_1()
                             .truncate()
-                            .child(entry.name_lossy().into_owned()),
+                            .child(row.entry.name_lossy().into_owned()),
                     )
-                    .child(div().w(px(90.)).child(format_size(entry.size)))
-                    .child(div().w(px(70.)).child(entry.kind.label()))
+                    .child(div().w(px(90.)).child(format_size(row.entry.size)))
+                    .child(div().w(px(70.)).child(row.entry.kind.label()))
+                    .child(
+                        div()
+                            .w(px(70.))
+                            .text_color(rgb(decision_color))
+                            .child(decision_label),
+                    )
                     .child(
                         div()
                             .w(px(MODIFIED_WIDTH))
-                            .child(format_timestamp(entry.modified)),
+                            .child(format_timestamp(row.entry.modified)),
                     );
-                Some(row)
+                Some(item)
             })
             .collect()
     }
@@ -159,13 +238,10 @@ impl FileListView {
         width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let arrow = if self.key == key {
-            match self.order {
-                SortOrder::Ascending => " ▲",
-                SortOrder::Descending => " ▼",
-            }
-        } else {
-            ""
+        let arrow = match (self.key == key, self.order) {
+            (false, _) => "",
+            (true, SortOrder::Ascending) => " ▲",
+            (true, SortOrder::Descending) => " ▼",
         };
         let cell = div()
             .id(label)
@@ -185,6 +261,15 @@ impl FileListView {
     }
 }
 
+/// Label and colour for a decision in the list.
+fn decision_style(decision: Decision) -> (&'static str, u32) {
+    match decision {
+        Decision::Keep => ("Keep", 0x58b368),
+        Decision::Reject => ("Reject", 0xd96c6c),
+        Decision::Undecided => ("—", 0x777777),
+    }
+}
+
 impl Render for FileListView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = div()
@@ -201,6 +286,7 @@ impl Render for FileListView {
             .child(self.header_cell("Name", SortKey::Name, None, cx))
             .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
             .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
+            .child(div().w(px(70.)).child("Decision"))
             .child(self.header_cell(
                 "Modified (UTC)",
                 SortKey::Modified,
@@ -210,7 +296,7 @@ impl Render for FileListView {
 
         let rows = cx.processor(|this: &mut Self, range, _window, cx| this.rows(range, cx));
         div().flex().flex_col().size_full().child(header).child(
-            uniform_list("file-rows", self.entries.len(), rows)
+            uniform_list("file-rows", self.visible.len(), rows)
                 .track_scroll(&self.scroll)
                 .flex_1(),
         )

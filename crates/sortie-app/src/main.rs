@@ -15,6 +15,7 @@ fn main() {
         .detach();
 
         sortie_ui::bind_keys(cx);
+        let db_path = dirs::data_dir().map(|dir| dir.join("Sortie").join("sortie.db"));
 
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(
@@ -23,7 +24,9 @@ fn main() {
                 ..Default::default()
             },
             |window, cx: &mut App| {
-                cx.new(|cx: &mut Context<SortieWindow>| SortieWindow::new(window, cx))
+                cx.new(|cx: &mut Context<SortieWindow>| {
+                    SortieWindow::new(window, cx, db_path.clone())
+                })
             },
         );
         match opened {
