@@ -23,7 +23,7 @@ pub fn format_size(bytes: u64) -> String {
     format!("{value:.1} {unit}")
 }
 
-/// Formats a modification time as `YYYY-MM-DD HH:MM` in UTC. `None` gives an em dash.
+/// Formats a modification time as `YYYY-MM-DD HH:MM UTC`. `None` gives an em dash.
 pub fn format_timestamp(time: Option<SystemTime>) -> String {
     let Some(time) = time else {
         return "—".to_string();
@@ -38,7 +38,7 @@ pub fn format_timestamp(time: Option<SystemTime>) -> String {
     let (year, month, day) = civil_from_days(days);
     let hour = seconds_of_day / 3600;
     let minute = (seconds_of_day % 3600) / 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
 /// Converts days since 1970-01-01 to a (year, month, day) civil date.
@@ -81,13 +81,13 @@ mod tests {
     fn epoch_and_known_timestamps() {
         assert_eq!(
             format_timestamp(Some(SystemTime::UNIX_EPOCH)),
-            "1970-01-01 00:00"
+            "1970-01-01 00:00 UTC"
         );
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        assert_eq!(format_timestamp(Some(t)), "2023-11-14 22:13");
+        assert_eq!(format_timestamp(Some(t)), "2023-11-14 22:13 UTC");
         // 2000-02-29 is a leap day.
         let leap = SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_400);
-        assert_eq!(format_timestamp(Some(leap)), "2000-02-29 00:00");
+        assert_eq!(format_timestamp(Some(leap)), "2000-02-29 00:00 UTC");
     }
 
     #[test]

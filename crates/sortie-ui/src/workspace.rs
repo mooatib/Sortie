@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, FocusHandle, PathPromptOptions, Window, div, prelude::*, rgb};
-use sortie_core::sort::sort_entries;
+use sortie_core::sort::{SortOrder, sort_entries};
 use sortie_core::{ScanOptions, ScanResult, SortKey, scan};
 
 use crate::actions::{
@@ -100,33 +100,52 @@ impl SortieWindow {
         let options = ScanOptions {
             include_subfolders: self.include_subfolders,
         };
-        let (key, order) = self.list.read(cx).sort_state();
+        let scanned_with = self.list.read(cx).sort_state();
         self.folder = Some(folder.clone());
         self.scanning = true;
         self.notice = None;
+        // Clear the previous folder's rows and counts, so none of them show under the new name.
+        self.error_count = 0;
+        self.skipped_symlinks = 0;
+        self.list
+            .update(cx, |list, cx| list.set_entries(Vec::new(), cx));
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     let mut result: ScanResult = scan(&folder, options);
+                    let (key, order) = scanned_with;
                     sort_entries(&mut result.entries, key, order);
                     result
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| this.apply_scan(generation, result, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.apply_scan(generation, result, scanned_with, cx)
+            });
         })
         .detach();
     }
 
-    /// Applies a finished scan, unless a newer scan has started since.
-    fn apply_scan(&mut self, generation: u64, result: ScanResult, cx: &mut Context<Self>) {
+    /// Applies a finished scan, unless a newer scan has started since. If the user changed
+    /// the sort while the scan ran, the result is sorted again to match the list's current sort.
+    fn apply_scan(
+        &mut self,
+        generation: u64,
+        mut result: ScanResult,
+        scanned_with: (SortKey, SortOrder),
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.scan_generation {
             return;
         }
         self.scanning = false;
         self.error_count = result.errors.len();
         self.skipped_symlinks = result.skipped_symlinks;
+        let current = self.list.read(cx).sort_state();
+        if current != scanned_with {
+            sort_entries(&mut result.entries, current.0, current.1);
+        }
         self.list
             .update(cx, |list, cx| list.set_entries(result.entries, cx));
         cx.notify();

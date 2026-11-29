@@ -12,6 +12,9 @@ use std::ops::Range;
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
 const ROW_HEIGHT: f32 = 24.0;
 
+/// Width of the Modified column. Wide enough for `YYYY-MM-DD HH:MM UTC`.
+const MODIFIED_WIDTH: f32 = 170.0;
+
 /// Holds the scanned entries and draws them. Sorting happens here, on the UI thread: a
 /// comparison-only sort of tens of thousands of names takes milliseconds.
 pub struct FileListView {
@@ -138,7 +141,11 @@ impl FileListView {
                     )
                     .child(div().w(px(90.)).child(format_size(entry.size)))
                     .child(div().w(px(70.)).child(entry.kind.label()))
-                    .child(div().w(px(150.)).child(format_timestamp(entry.modified)));
+                    .child(
+                        div()
+                            .w(px(MODIFIED_WIDTH))
+                            .child(format_timestamp(entry.modified)),
+                    );
                 Some(row)
             })
             .collect()
@@ -194,7 +201,7 @@ impl Render for FileListView {
             .child(self.header_cell("Name", SortKey::Name, None, cx))
             .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
             .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
-            .child(self.header_cell("Modified", SortKey::Modified, Some(150.), cx));
+            .child(self.header_cell("Modified", SortKey::Modified, Some(MODIFIED_WIDTH), cx));
 
         let rows = cx.processor(|this: &mut Self, range, _window, cx| this.rows(range, cx));
         div().flex().flex_col().size_full().child(header).child(
