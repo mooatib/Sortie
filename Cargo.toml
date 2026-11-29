@@ -14,6 +14,8 @@ rust-version = "1.100.0"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", features = ["font-kit", "wayland", "x11"] }
 anyhow = "1"
+thiserror = "2"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

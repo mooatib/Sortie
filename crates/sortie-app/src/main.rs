@@ -14,16 +14,27 @@ fn main() {
         })
         .detach();
 
+        sortie_ui::bind_keys(cx);
+
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_window, cx: &mut App| cx.new(|_cx: &mut Context<SortieWindow>| SortieWindow),
+            |window, cx: &mut App| {
+                cx.new(|cx: &mut Context<SortieWindow>| SortieWindow::new(window, cx))
+            },
         );
         match opened {
-            Ok(_) => cx.activate(true),
+            Ok(window) => {
+                // An optional folder on the command line is scanned straight away.
+                if let Some(folder) = std::env::args_os().nth(1) {
+                    let folder = std::path::PathBuf::from(folder);
+                    let _ = window.update(cx, |view, _window, cx| view.open_path(folder, cx));
+                }
+                cx.activate(true);
+            }
             Err(err) => {
                 eprintln!("could not open the main window: {err:#}");
                 cx.quit();
