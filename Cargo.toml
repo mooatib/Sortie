@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/sortie-core", "crates/sortie-ui", "crates/sortie-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.100.0"
+
+[workspace.dependencies]
+# GPUI is pinned to the zed commit in CLAUDE.md. Never change the rev silently.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", features = ["font-kit", "wayland", "x11"] }
+anyhow = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+# Patches from zed's workspace. Cargo ignores [patch] in git dependencies, so the
+# three crates GPUI needs are copied here at the same revs zed uses.
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }

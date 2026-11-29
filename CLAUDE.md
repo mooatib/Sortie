@@ -1,0 +1,93 @@
+# Sortie
+
+Desktop app for organizing, sorting and tagging files in a folder.
+Stack: Rust + GPUI. Agent-assisted development; the maintainer is new to Rust.
+
+
+## Pinned versions
+
+- Rust toolchain: 1.100.0 (set in `rust-toolchain.toml`, edition 2024; matches the toolchain the pinned zed commit uses)
+- GPUI: zed-industries/zed commit `a36d4850f3c087bfef8a3552e2e15d72d97efdf4` (2026-11-29), used as a git dependency with `rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4"`. Never a floating branch or `*`.
+- `Cargo.lock` is committed. Upgrading GPUI is its own change, never bundled with feature work.
+- The crates.io `gpui` 0.2.x is outdated. Do not use it, and do not trust tutorials written against it.
+- GPUI is pre-1.0 and its API changes often. For any GPUI API question, read the pinned GPUI source (checked out at `../vendor/zed`, crate in `../vendor/zed/crates/gpui`; keep that checkout at the pinned commit) instead of relying on memory.
+
+## Architecture
+
+Cargo workspace with a hard split between logic and UI:
+
+- `crates/sortie-core`: all product logic. **Must not depend on GPUI** or any UI crate.
+  - folder scanning, file metadata
+  - tag model and storage (SQLite via `rusqlite`; files are re-linked after external moves by a stable file ID or content hash)
+  - sort/organize rules
+  - operation journal (see Safety)
+- `crates/sortie-ui`: GPUI views, actions and keybindings. Thin: renders state and dispatches commands into core. No business logic here.
+- `crates/sortie-app` (optional): the binary that wires the two together.
+
+If you are unsure where code belongs: if it can be tested without opening a window, it goes in `sortie-core`.
+
+## Safety rules for file operations (non-negotiable)
+
+This app moves and renames users' files. A bug here loses data.
+
+1. Every mutating operation (move, rename, delete, retag) is described as a plan first and can be previewed (dry run) before it runs.
+2. Every executed operation is recorded in the operation journal with enough information to undo it. Undo must be implemented before a new operation type ships.
+3. Never permanently delete. Send to the OS trash, and make that undoable where the platform allows.
+4. Never overwrite an existing file. Resolve name collisions explicitly (rename or ask), never silently.
+5. Tests that touch the filesystem use temporary directories (`tempfile`), never real user paths or the repo itself.
+6. No filesystem or database I/O on the UI thread. Run it on a background executor and send results back to the UI.
+7. Handle symlinks, permission errors, files vanishing mid-scan, and non-UTF-8 paths deliberately. Use `Path`/`PathBuf`/`OsStr`, not `String`, for paths.
+
+## Rust conventions
+
+- No `unwrap()` / `expect()` in non-test code. Use `?`. Allowed only for a genuinely impossible state, with a comment saying why.
+- Errors: `thiserror` for typed errors in `sortie-core`, `anyhow` only at the binary boundary.
+- No `unsafe` without discussing it first and documenting the invariant.
+- Prefer borrowing and plain owned structs. Do not reach for `Rc<RefCell<_>>`, `Arc<Mutex<_>>`, or sprinkled `.clone()` to get past the borrow checker. If the borrow checker is fighting you, stop and explain the design problem to the maintainer instead.
+- Small modules, small functions, explicit types at public boundaries. Public items get a one-line doc comment.
+- Add dependencies sparingly: state why the dependency is needed and what was considered, before adding it.
+
+## GPUI conventions
+
+- Verify every GPUI API against the pinned source. If an API does not exist there, do not invent it or substitute an old one.
+- Keep view state in GPUI entities, and keep domain state in `sortie-core` types that the entities hold. Notify/re-render only when state actually changes.
+- Long-running or blocking work goes through GPUI's async/background executors, never inline in a render or event handler.
+- Drive the UI through actions and keybindings rather than ad hoc handlers where possible.
+- No UI component library: components are built on plain GPUI. Before hand-building one, look at how zed's own crates (e.g. `../vendor/zed/crates/ui`) build a similar component and follow that pattern. Do not depend on zed's `ui` crate without discussing it.
+
+## Definition of done
+
+Before saying a task is finished, run and pass all of these, and report any that fail:
+
+```
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Also: new core logic has unit tests, new file operations have undo tests, and the app builds with `cargo build`.
+
+## How to work
+
+- Work in thin vertical slices, each one runnable. Suggested order: (1) window that lists a folder, (2) tag one file and persist it, (3) a sort rule with preview and undo, (4) bulk operations.
+- Plan before large changes: say which crates and files will change and why, then implement.
+- Do not refactor unrelated code or upgrade dependencies as a side effect of a feature.
+- If requirements are ambiguous in a way that affects data safety or architecture, ask rather than guess.
+
+## Teaching mode
+
+The maintainer is learning Rust through this project. When you write non-trivial Rust:
+
+- Briefly explain ownership, borrowing, lifetime or trait choices that are not obvious, in plain language.
+- When you pick `clone`, `Arc`, `Box`, or a lifetime annotation, say why it is needed.
+- Prefer the simple, readable solution over the clever one, and mention the more advanced alternative only if it matters.
+
+## Open decisions (update as they are made)
+
+- Tag storage: SQLite in the app data directory, with a content hash for re-linking; written to files only on Process (decided 2026-11-29).
+- Writing tags to files: XMP sidecars only for the MVP, never modify originals; embedded XMP/IPTC deferred (decided 2026-11-29).
+- Rejected files: moved to a `_rejected` folder, not the OS trash (decided 2026-11-29).
+- Cross-device moves: copy, verify, then send the original to the OS trash (decided 2026-11-29).
+- UI component library: none (decided 2026-11-29). Plain GPUI.
+- Target platforms for v1: Windows, macOS and Linux (decided 2026-11-29).
+- Implementation order: see `docs/implementation-plan.md`.
