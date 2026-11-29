@@ -9,21 +9,25 @@ const TIB: u64 = GIB * 1024;
 
 /// Formats a byte count with binary units, e.g. `512 B`, `1.5 KB`, `2.0 GB`.
 pub fn format_size(bytes: u64) -> String {
-    let (value, unit) = if bytes >= TIB {
-        (bytes as f64 / TIB as f64, "TB")
-    } else if bytes >= GIB {
-        (bytes as f64 / GIB as f64, "GB")
-    } else if bytes >= MIB {
-        (bytes as f64 / MIB as f64, "MB")
-    } else if bytes >= KIB {
-        (bytes as f64 / KIB as f64, "KB")
-    } else {
+    if bytes < KIB {
         return format!("{bytes} B");
-    };
-    format!("{value:.1} {unit}")
+    }
+    // Units from smallest to largest, so the index can move up when rounding overflows.
+    const UNITS: [(u64, &str); 4] = [(KIB, "KB"), (MIB, "MB"), (GIB, "GB"), (TIB, "TB")];
+    let mut index = 0;
+    while index + 1 < UNITS.len() && bytes >= UNITS[index + 1].0 {
+        index += 1;
+    }
+    let mut value = bytes as f64 / UNITS[index].0 as f64;
+    // 1023.96 KB would print as "1024.0 KB", so show it in the next unit instead.
+    if (value * 10.0).round() >= 10_240.0 && index + 1 < UNITS.len() {
+        index += 1;
+        value = bytes as f64 / UNITS[index].0 as f64;
+    }
+    format!("{value:.1} {}", UNITS[index].1)
 }
 
-/// Formats a modification time as `YYYY-MM-DD HH:MM` in UTC. `None` gives an em dash.
+/// Formats a modification time as `YYYY-MM-DD HH:MM UTC`. `None` gives an em dash.
 pub fn format_timestamp(time: Option<SystemTime>) -> String {
     let Some(time) = time else {
         return "—".to_string();
@@ -38,7 +42,7 @@ pub fn format_timestamp(time: Option<SystemTime>) -> String {
     let (year, month, day) = civil_from_days(days);
     let hour = seconds_of_day / 3600;
     let minute = (seconds_of_day % 3600) / 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
 /// Converts days since 1970-01-01 to a (year, month, day) civil date.
@@ -78,16 +82,22 @@ mod tests {
     }
 
     #[test]
+    fn rounding_to_1024_moves_to_the_next_unit() {
+        assert_eq!(format_size(1_048_575), "1.0 MB");
+        assert_eq!(format_size(1_048_000), "1023.4 KB");
+    }
+
+    #[test]
     fn epoch_and_known_timestamps() {
         assert_eq!(
             format_timestamp(Some(SystemTime::UNIX_EPOCH)),
-            "1970-01-01 00:00"
+            "1970-01-01 00:00 UTC"
         );
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        assert_eq!(format_timestamp(Some(t)), "2023-11-14 22:13");
+        assert_eq!(format_timestamp(Some(t)), "2023-11-14 22:13 UTC");
         // 2000-02-29 is a leap day.
         let leap = SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_400);
-        assert_eq!(format_timestamp(Some(leap)), "2000-02-29 00:00");
+        assert_eq!(format_timestamp(Some(leap)), "2000-02-29 00:00 UTC");
     }
 
     #[test]

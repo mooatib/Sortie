@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, FocusHandle, PathPromptOptions, Window, div, prelude::*, rgb};
-use sortie_core::sort::sort_entries;
+use sortie_core::sort::{SortOrder, sort_entries};
 use sortie_core::{ScanOptions, ScanResult, SortKey, scan};
 
 use crate::actions::{
@@ -29,6 +29,8 @@ pub struct SortieWindow {
     skipped_symlinks: usize,
     /// A short message for the user, such as a picker failure.
     notice: Option<String>,
+    /// True while the folder picker is open, so a second request is ignored.
+    picker_open: bool,
     list: Entity<FileListView>,
     focus: FocusHandle,
 }
@@ -46,6 +48,7 @@ impl SortieWindow {
             error_count: 0,
             skipped_symlinks: 0,
             notice: None,
+            picker_open: false,
             list: cx.new(|_cx| FileListView::new()),
             focus,
         }
@@ -53,6 +56,10 @@ impl SortieWindow {
 
     /// Asks the user for a folder and scans it.
     pub fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker_open {
+            return;
+        }
+        self.picker_open = true;
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -60,7 +67,9 @@ impl SortieWindow {
             prompt: Some("Open folder".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let folder = match picked.await {
+            let answer = picked.await;
+            let _ = this.update(cx, |this, _cx| this.picker_open = false);
+            let folder = match answer {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None, // The user cancelled.
                 Ok(Err(err)) => {
@@ -114,19 +123,32 @@ impl SortieWindow {
                     result
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| this.apply_scan(generation, result, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.apply_scan(generation, result, (key, order), cx)
+            });
         })
         .detach();
     }
 
-    /// Applies a finished scan, unless a newer scan has started since.
-    fn apply_scan(&mut self, generation: u64, result: ScanResult, cx: &mut Context<Self>) {
+    /// Applies a finished scan, unless a newer scan has started since. `used` is the sort the
+    /// scan was ordered with; if the user has changed the sort since, the rows are re-sorted.
+    fn apply_scan(
+        &mut self,
+        generation: u64,
+        mut result: ScanResult,
+        used: (SortKey, SortOrder),
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.scan_generation {
             return;
         }
         self.scanning = false;
         self.error_count = result.errors.len();
         self.skipped_symlinks = result.skipped_symlinks;
+        let current = self.list.read(cx).sort_state();
+        if current != used {
+            sort_entries(&mut result.entries, current.0, current.1);
+        }
         self.list
             .update(cx, |list, cx| list.set_entries(result.entries, cx));
         cx.notify();

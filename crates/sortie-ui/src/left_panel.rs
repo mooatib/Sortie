@@ -15,7 +15,11 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
     let status = if view.scanning() {
         "Scanning…".to_string()
     } else {
-        format!("{count} files, {}", format_size(total_size))
+        format!(
+            "{count} {}, {}",
+            plural(count, "file", "files"),
+            format_size(total_size)
+        )
     };
 
     div()
@@ -49,20 +53,18 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         )
         .child(div().child(status))
         .when(view.error_count() > 0, |panel| {
-            panel.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0xe0a040))
-                    .child(format!("{} items could not be read", view.error_count())),
-            )
+            panel.child(div().text_sm().text_color(rgb(0xe0a040)).child(format!(
+                "{} {} could not be read",
+                view.error_count(),
+                plural(view.error_count(), "item", "items")
+            )))
         })
         .when(view.skipped_symlinks() > 0, |panel| {
-            panel.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0x999999))
-                    .child(format!("{} symlinks skipped", view.skipped_symlinks())),
-            )
+            panel.child(div().text_sm().text_color(rgb(0x999999)).child(format!(
+                "{} {} skipped",
+                view.skipped_symlinks(),
+                plural(view.skipped_symlinks(), "symlink", "symlinks")
+            )))
         })
         .when_some(view.notice(), |panel, notice| {
             panel.child(
@@ -72,6 +74,11 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
                     .child(notice.to_string()),
             )
         })
+}
+
+/// Picks the singular or plural noun for `count`.
+fn plural<'a>(count: usize, singular: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { singular } else { many }
 }
 
 fn checkbox_label(checked: bool) -> String {
