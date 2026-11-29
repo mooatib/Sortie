@@ -40,7 +40,18 @@ impl SortOrder {
 /// Sorts `entries` in place. The sort is stable, and ties fall back to the full path so the
 /// result is the same on every run.
 pub fn sort_entries(entries: &mut [FileEntry], key: SortKey, order: SortOrder) {
-    entries.sort_by(|a, b| {
+    sort_by_entry(entries, |entry| entry, key, order);
+}
+
+/// Sorts any items that carry a `FileEntry`, such as list rows, using the same rules.
+pub fn sort_by_entry<T>(
+    items: &mut [T],
+    entry_of: impl Fn(&T) -> &FileEntry,
+    key: SortKey,
+    order: SortOrder,
+) {
+    items.sort_by(|a, b| {
+        let (a, b) = (entry_of(a), entry_of(b));
         let primary = compare_by_key(a, b, key);
         let ordered = match order {
             SortOrder::Ascending => primary,

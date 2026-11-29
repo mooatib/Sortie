@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+dirs = "7.0.0"
 gpui.workspace = true
 gpui_platform.workspace = true
 sortie-ui = { path = "../sortie-ui" }

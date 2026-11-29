@@ -1,13 +1,18 @@
-//! Left column: folder picker, subfolder toggle, totals and errors.
+//! Left column: folder picker, subfolder toggle, decision filter, counters and messages.
 
-use gpui::{ClickEvent, Context, Div, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, Stateful, div, prelude::*, px, rgb};
 use sortie_core::format::format_size;
+use sortie_core::{Decision, Filter};
 
 use crate::workspace::SortieWindow;
 
 /// Draws the left column from the window state.
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoElement {
-    let (count, total_size) = view.list().read(cx).totals();
+    let list = view.list().read(cx);
+    let counters = list.session().counters();
+    let total_size: u64 = list.session().rows().iter().map(|r| r.entry.size).sum();
+    let filter = list.filter();
+
     let folder_label = match view.folder() {
         Some(folder) => folder.display().to_string(),
         None => "No folder open".to_string(),
@@ -15,7 +20,7 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
     let status = if view.scanning() {
         "Scanning…".to_string()
     } else {
-        format!("{count} files, {}", format_size(total_size))
+        format!("{} files, {}", counters.total, format_size(total_size))
     };
 
     div()
@@ -48,6 +53,17 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
                 .child(folder_label),
         )
         .child(div().child(status))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_sm()
+                .child(format!("Keep: {}", counters.kept))
+                .child(format!("Reject: {}", counters.rejected))
+                .child(format!("Undecided: {}", counters.undecided)),
+        )
+        .child(filter_bar(filter, cx))
         .when(view.error_count() > 0, |panel| {
             panel.child(
                 div()
@@ -74,13 +90,38 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         })
 }
 
+/// One button per filter; the active one is highlighted.
+fn filter_bar(active: Filter, cx: &mut Context<SortieWindow>) -> Div {
+    let choices = [
+        ("filter-all", "All", Filter::All),
+        ("filter-keep", "Keep", Filter::Only(Decision::Keep)),
+        ("filter-reject", "Reject", Filter::Only(Decision::Reject)),
+        (
+            "filter-undecided",
+            "Undecided",
+            Filter::Only(Decision::Undecided),
+        ),
+    ];
+    let mut bar = div().flex().flex_col().gap_1();
+    for (id, label, filter) in choices {
+        let is_active = active == filter;
+        let item = button(id, label)
+            .when(is_active, |item| item.bg(rgb(0x2d4f7c)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.set_filter(filter, cx);
+            }));
+        bar = bar.child(item);
+    }
+    bar
+}
+
 fn checkbox_label(checked: bool) -> String {
     let mark = if checked { "x" } else { " " };
     format!("[{mark}] Include subfolders")
 }
 
 /// A plain clickable box. No component library: see CLAUDE.md.
-fn button(id: &'static str, label: impl Into<String>) -> gpui::Stateful<Div> {
+fn button(id: &'static str, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
         .px_3()
