@@ -4450,7 +4450,6 @@ dependencies = [
 name = "sortie-app"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "gpui",
  "gpui_platform",
  "sortie-ui",
