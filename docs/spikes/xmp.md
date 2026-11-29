@@ -1,6 +1,6 @@
 # Spike 1b — XMP read/write
 
-Status: **recommendation, for discussion before any dependency lands.** Spike code: `spikes/xmp/xmp_spike.py` (stdlib only, outside the Rust workspace, not for merge as production code).
+Status: **recommendation, for discussion before any dependency lands.** Spike code: `spikes/xmp/xmp_spike.py` (stdlib only, outside the Rust workspace, not for merge as production code). It is on branch `step-1b-spike-xmp`, not on this docs-only branch.
 
 ## What was checked
 
@@ -25,8 +25,8 @@ Status: **recommendation, for discussion before any dependency lands.** Spike co
 
 1. Use `quick-xml` for XMP reading and writing, with a small typed model in `sortie-core` covering `xmp:Rating`, `xmp:Label` and `dc:subject`. Unknown properties are preserved on rewrite, so we never drop what another tool wrote.
 2. Sidecars only (decision already taken in CLAUDE.md). Originals are never opened for writing.
-3. Before Step 2 writes any sidecar, run the three manual checks: open a test folder with a sidecar in Lightroom, digiKam and darktable, and record which filename each one reads.
-4. Read tag 700 from DNG in Step 5 with a real file.
+3. Before Step 9e writes any sidecar, run the three manual checks: open a test folder with a sidecar in Lightroom, digiKam and darktable, and record which filename each one reads.
+4. Read tag 700 from DNG in Step 4 (metadata reading) with a real file.
 
 ## Dependency request (to approve before it lands)
 
