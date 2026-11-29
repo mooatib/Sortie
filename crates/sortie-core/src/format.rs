@@ -9,18 +9,22 @@ const TIB: u64 = GIB * 1024;
 
 /// Formats a byte count with binary units, e.g. `512 B`, `1.5 KB`, `2.0 GB`.
 pub fn format_size(bytes: u64) -> String {
-    let (value, unit) = if bytes >= TIB {
-        (bytes as f64 / TIB as f64, "TB")
-    } else if bytes >= GIB {
-        (bytes as f64 / GIB as f64, "GB")
-    } else if bytes >= MIB {
-        (bytes as f64 / MIB as f64, "MB")
-    } else if bytes >= KIB {
-        (bytes as f64 / KIB as f64, "KB")
-    } else {
+    if bytes < KIB {
         return format!("{bytes} B");
-    };
-    format!("{value:.1} {unit}")
+    }
+    // Units from smallest to largest, so the index can move up when rounding overflows.
+    const UNITS: [(u64, &str); 4] = [(KIB, "KB"), (MIB, "MB"), (GIB, "GB"), (TIB, "TB")];
+    let mut index = 0;
+    while index + 1 < UNITS.len() && bytes >= UNITS[index + 1].0 {
+        index += 1;
+    }
+    let mut value = bytes as f64 / UNITS[index].0 as f64;
+    // 1023.96 KB would print as "1024.0 KB", so show it in the next unit instead.
+    if (value * 10.0).round() >= 10_240.0 && index + 1 < UNITS.len() {
+        index += 1;
+        value = bytes as f64 / UNITS[index].0 as f64;
+    }
+    format!("{value:.1} {}", UNITS[index].1)
 }
 
 /// Formats a modification time as `YYYY-MM-DD HH:MM UTC`. `None` gives an em dash.
@@ -75,6 +79,12 @@ mod tests {
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(5 * MIB), "5.0 MB");
         assert_eq!(format_size(2 * GIB), "2.0 GB");
+    }
+
+    #[test]
+    fn rounding_to_1024_moves_to_the_next_unit() {
+        assert_eq!(format_size(1_048_575), "1.0 MB");
+        assert_eq!(format_size(1_048_000), "1023.4 KB");
     }
 
     #[test]
