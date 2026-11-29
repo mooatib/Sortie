@@ -168,6 +168,13 @@ impl SortieWindow {
         self.folder = Some(folder.clone());
         self.scanning = true;
         self.notice = None;
+        // Clear the previous folder's rows and counts, so none of them show under the new name.
+        // `previous_root` and `pending` were taken above, so nothing is lost here.
+        self.error_count = 0;
+        self.skipped_symlinks = 0;
+        self.list.update(cx, |list, cx| {
+            list.set_session(Session::new(folder.clone(), Vec::new()), cx)
+        });
         cx.notify();
 
         cx.spawn(async move |this, cx| {
