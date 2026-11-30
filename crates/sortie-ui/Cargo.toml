@@ -13,3 +13,6 @@ workspace = true
 [dependencies]
 gpui.workspace = true
 sortie-core = { path = "../sortie-core" }
+# Only for the `Frame` and `RgbaImage` types that GPUI's `RenderImage` is built from.
+# Same crate and version as GPUI uses, so nothing new is downloaded.
+image = { version = "0.25", default-features = false }

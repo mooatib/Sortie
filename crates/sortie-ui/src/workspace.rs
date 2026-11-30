@@ -5,20 +5,28 @@ use std::time::Duration;
 
 use gpui::{
     Context, Entity, FocusHandle, PathPromptOptions, Subscription, Task, Window, div, prelude::*,
-    rgb,
+    px, rgb,
 };
 use sortie_core::db::{self, load::decisions_for, load::pair_rows, writer::write_changes};
 use sortie_core::{Change, Decision, Filter, ScanOptions, Session, SortKey, SortOrder, scan};
 
 use crate::actions::{
-    MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectNext, SelectPrevious, SortByModified,
-    SortByName, SortBySize, SortByType, ToggleSubfolders,
+    FitToPanel, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectNext, SelectPrevious,
+    SortByModified, SortByName, SortBySize, SortByType, ToggleSubfolders, ZoomIn, ZoomOut,
+    ZoomToActual,
 };
-use crate::file_list::FileListView;
+use crate::file_list::{FileListView, SelectionChanged};
+use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
 
 /// How long decisions are batched before they are written to the database.
 const FLUSH_DELAY: Duration = Duration::from_millis(500);
+
+/// How many files on each side of the selection the viewer decodes in advance.
+const PREFETCH_RADIUS: usize = 1;
+
+/// Height of the list strip under the viewer, in logical pixels.
+const LIST_STRIP_HEIGHT: f32 = 240.0;
 
 /// Root view of the main window. Three columns; the viewer takes the remaining width.
 pub struct SortieWindow {
@@ -43,9 +51,12 @@ pub struct SortieWindow {
     /// True while a debounced save is waiting to run.
     flush_scheduled: bool,
     list: Entity<FileListView>,
+    viewer: Entity<ViewerView>,
     focus: FocusHandle,
     /// Saves pending decisions when the app quits.
     _quit_hook: Subscription,
+    /// Shows the newly selected file whenever the list reports a selection change.
+    _selection_hook: Subscription,
 }
 
 impl SortieWindow {
@@ -72,6 +83,15 @@ impl SortieWindow {
             Some(_) => None,
             None => Some("No data folder found: decisions will not be saved.".to_string()),
         };
+        let list = cx.new(|_cx| FileListView::new());
+        let viewer = cx.new(|_cx| ViewerView::new());
+        let selection_hook = cx.subscribe_in(
+            &list,
+            window,
+            |this, _list, _event: &SelectionChanged, window, cx| {
+                this.show_selection(window, cx);
+            },
+        );
         Self {
             folder: None,
             include_subfolders: false,
@@ -83,10 +103,23 @@ impl SortieWindow {
             db_path,
             flush_scheduled: false,
             picker_open: false,
-            list: cx.new(|_cx| FileListView::new()),
+            list,
+            viewer,
             focus,
             _quit_hook: quit_hook,
+            _selection_hook: selection_hook,
         }
+    }
+
+    /// Shows the selected file in the viewer, with its neighbours decoded in advance.
+    fn show_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (selected, neighbours) = {
+            let list = self.list.read(cx);
+            (list.selected_path(), list.neighbour_paths(PREFETCH_RADIUS))
+        };
+        self.viewer.update(cx, |viewer, cx| {
+            viewer.show(selected, neighbours, window, cx)
+        });
     }
 
     /// Asks the user for a folder and scans it.
@@ -388,8 +421,40 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &SortByModified, _window, cx| {
                 this.sort_by(SortKey::Modified, cx);
             }))
+            .on_action(cx.listener(|this, _: &ZoomToActual, _window, cx| {
+                this.viewer
+                    .update(cx, |viewer, cx| viewer.zoom_to_actual(cx));
+            }))
+            .on_action(cx.listener(|this, _: &FitToPanel, _window, cx| {
+                this.viewer.update(cx, |viewer, cx| viewer.fit_to_panel(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
+                this.viewer
+                    .update(cx, |viewer, cx| viewer.zoom_in(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.viewer
+                    .update(cx, |viewer, cx| viewer.zoom_out(window, cx));
+            }))
             .child(left_panel::render(self, cx))
-            .child(div().flex_1().h_full().min_w_0().child(self.list.clone()))
+            // The viewer takes the rest of the column; the list runs as a strip below it.
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(self.viewer.clone()))
+                    .child(
+                        div()
+                            .h(px(LIST_STRIP_HEIGHT))
+                            .w_full()
+                            .border_t_1()
+                            .border_color(rgb(0x333333))
+                            .child(self.list.clone()),
+                    ),
+            )
             .child(right_panel::render(self.list.read(cx).selected().cloned()))
     }
 }

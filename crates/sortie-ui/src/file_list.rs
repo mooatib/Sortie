@@ -5,10 +5,11 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    Context, Div, ScrollStrategy, Stateful, UniformListScrollHandle, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    Context, Div, EventEmitter, ScrollStrategy, Stateful, UniformListScrollHandle, Window, div,
+    prelude::*, px, rgb, uniform_list,
 };
 use sortie_core::format::{format_size, format_timestamp};
+use sortie_core::preview::neighbours;
 use sortie_core::{Decision, Filter, Row, Session, SortKey, SortOrder};
 
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
@@ -16,6 +17,9 @@ const ROW_HEIGHT: f32 = 24.0;
 
 /// Width of the modified-time column. Wide enough for "YYYY-MM-DD HH:MM UTC".
 const MODIFIED_WIDTH: f32 = 170.0;
+
+/// Sent when the selected file changes, so the viewer can show it.
+pub struct SelectionChanged;
 
 /// Shows the session's rows through the current filter, sort and selection.
 pub struct FileListView {
@@ -61,15 +65,18 @@ impl FileListView {
 
     /// Replaces the session after a scan. The session must already be sorted.
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        let before = self.selected_path();
         self.session = session;
         self.selected_row = None;
         self.refresh_visible(Some(0));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.notify_selection(before, cx);
         cx.notify();
     }
 
     /// Sorts by `key`. Choosing the current key again reverses the direction.
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        let before = self.selected_path();
         self.order = if key == self.key {
             self.order.flipped()
         } else {
@@ -87,15 +94,18 @@ impl FileListView {
         });
         let position = self.selected_position();
         self.refresh_visible(position);
+        self.notify_selection(before, cx);
         cx.notify();
     }
 
     /// Shows only the rows that pass `filter`.
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        let before = self.selected_path();
         let position = self.selected_position();
         self.filter = filter;
         self.refresh_visible(position);
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.notify_selection(before, cx);
         cx.notify();
     }
 
@@ -105,13 +115,15 @@ impl FileListView {
         let Some(row) = self.selected_row else {
             return false;
         };
+        let before = self.selected_path();
         let position = self.selected_position();
         let changed = self.session.set_decision(row, decision);
         // The row may have left the filter. The next row then sits at the same position.
         self.refresh_visible(position);
         if let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len()) {
-            self.select_position(pos + 1, cx);
+            self.move_selection_to(pos + 1);
         }
+        self.notify_selection(before, cx);
         cx.notify();
         changed
     }
@@ -173,13 +185,47 @@ impl FileListView {
     }
 
     fn select_position(&mut self, position: usize, cx: &mut Context<Self>) {
+        let before = self.selected_path();
+        self.move_selection_to(position);
+        self.notify_selection(before, cx);
+        cx.notify();
+    }
+
+    /// Selects the visible row at `position` and scrolls it into view. Emits nothing:
+    /// the caller emits once, after all its changes.
+    fn move_selection_to(&mut self, position: usize) {
         let Some(&row) = self.visible.get(position) else {
             return;
         };
         self.selected_row = Some(row);
         self.scroll
             .scroll_to_item(position, ScrollStrategy::Nearest);
-        cx.notify();
+    }
+
+    /// The path of the selected file, if any.
+    pub fn selected_path(&self) -> Option<PathBuf> {
+        self.selected().map(|row| row.entry.path.clone())
+    }
+
+    /// Emits `SelectionChanged` if the selected file is no longer `before`.
+    fn notify_selection(&self, before: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.selected_path() != before {
+            cx.emit(SelectionChanged);
+        }
+    }
+
+    /// Paths of the files up to `radius` steps before and after the selection, in display
+    /// order. The viewer prefetches these.
+    pub fn neighbour_paths(&self, radius: usize) -> Vec<PathBuf> {
+        let Some(position) = self.selected_position() else {
+            return Vec::new();
+        };
+        neighbours(position, self.visible.len(), radius)
+            .into_iter()
+            .filter_map(|pos| self.visible.get(pos))
+            .filter_map(|&row| self.session.rows().get(row))
+            .map(|row| row.entry.path.clone())
+            .collect()
     }
 
     /// Builds the rows for the visible range only.
@@ -260,6 +306,8 @@ impl FileListView {
         }
     }
 }
+
+impl EventEmitter<SelectionChanged> for FileListView {}
 
 /// Label and colour for a decision in the list.
 fn decision_style(decision: Decision) -> (&'static str, u32) {
