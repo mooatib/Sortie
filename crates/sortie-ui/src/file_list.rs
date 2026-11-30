@@ -10,7 +10,7 @@ use gpui::{
 };
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::preview::neighbours;
-use sortie_core::{Decision, Filter, Row, Session, SortKey, SortOrder};
+use sortie_core::{Decision, FileEntry, Filter, Row, Session, SortKey, SortOrder};
 
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
 const ROW_HEIGHT: f32 = 24.0;
@@ -118,9 +118,12 @@ impl FileListView {
         let before = self.selected_path();
         let position = self.selected_position();
         let changed = self.session.set_decision(row, decision);
-        // The row may have left the filter. The next row then sits at the same position.
+        // If the row left the filter, refresh_visible has already selected the row that moved
+        // into its place. Advancing again would skip that row.
         self.refresh_visible(position);
-        if let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len()) {
+        if self.visible.contains(&row)
+            && let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len())
+        {
             self.move_selection_to(pos + 1);
         }
         self.notify_selection(before, cx);
@@ -214,9 +217,14 @@ impl FileListView {
         }
     }
 
-    /// Paths of the files up to `radius` steps before and after the selection, in display
-    /// order. The viewer prefetches these.
-    pub fn neighbour_paths(&self, radius: usize) -> Vec<PathBuf> {
+    /// The selected file, if any.
+    pub fn selected_entry(&self) -> Option<FileEntry> {
+        self.selected().map(|row| row.entry.clone())
+    }
+
+    /// The files up to `radius` steps before and after the selection, in display order.
+    /// The viewer prefetches these.
+    pub fn neighbour_entries(&self, radius: usize) -> Vec<FileEntry> {
         let Some(position) = self.selected_position() else {
             return Vec::new();
         };
@@ -224,7 +232,7 @@ impl FileListView {
             .into_iter()
             .filter_map(|pos| self.visible.get(pos))
             .filter_map(|&row| self.session.rows().get(row))
-            .map(|row| row.entry.path.clone())
+            .map(|row| row.entry.clone())
             .collect()
     }
 

@@ -115,7 +115,10 @@ impl SortieWindow {
     fn show_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (selected, neighbours) = {
             let list = self.list.read(cx);
-            (list.selected_path(), list.neighbour_paths(PREFETCH_RADIUS))
+            (
+                list.selected_entry(),
+                list.neighbour_entries(PREFETCH_RADIUS),
+            )
         };
         self.viewer.update(cx, |viewer, cx| {
             viewer.show(selected, neighbours, window, cx)

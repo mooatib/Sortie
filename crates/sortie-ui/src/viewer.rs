@@ -1,6 +1,7 @@
 //! The viewer: shows the selected image fitted to the panel, with zoom and pan.
 //! Decoding runs on a background thread. This view only places the result and draws it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,9 +10,9 @@ use gpui::{
     Point, Render, RenderImage, ScrollEvent, Window, canvas, div, img, point, prelude::*, px, rgb,
 };
 use image::Frame;
-use sortie_core::FileKind;
+use sortie_core::FileEntry;
 use sortie_core::preview::cache::DEFAULT_BUDGET;
-use sortie_core::preview::{PreviewCache, decode};
+use sortie_core::preview::{PreviewCache, decode, is_supported};
 
 /// Smallest zoom the viewer allows, as a fraction of actual size.
 const MIN_ZOOM: f32 = 0.02;
@@ -34,6 +35,9 @@ struct Shown {
     image: Arc<RenderImage>,
     width: u32,
     height: u32,
+    /// Size and modification time of the file when it was decoded. A file overwritten on
+    /// disk has a different stamp, so its cached image is not shown.
+    stamp: (u64, i64),
 }
 
 /// Where the viewer is in showing the selected file.
@@ -54,6 +58,8 @@ enum Status {
 pub struct ViewerView {
     /// Decoded images, so moving back to a file shows it at once.
     cache: PreviewCache<Shown>,
+    /// Files being decoded right now, so the same file is not decoded twice.
+    in_flight: HashSet<PathBuf>,
     /// The image on screen. Set only when `status` is `Ready`.
     current: Option<Shown>,
     status: Status,
@@ -75,6 +81,7 @@ impl ViewerView {
     pub fn new() -> Self {
         Self {
             cache: PreviewCache::new(DEFAULT_BUDGET),
+            in_flight: HashSet::new(),
             current: None,
             status: Status::Empty,
             zoom: None,
@@ -89,8 +96,8 @@ impl ViewerView {
     /// stepping to them is instant. Called when the selection changes.
     pub fn show(
         &mut self,
-        selected: Option<PathBuf>,
-        neighbours: Vec<PathBuf>,
+        selected: Option<FileEntry>,
+        neighbours: Vec<FileEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -103,26 +110,30 @@ impl ViewerView {
 
         match selected {
             None => self.status = Status::Empty,
-            Some(path) if !is_image(&path) => self.status = Status::NoPreview,
-            Some(path) => match self.cache.get(&path).cloned() {
+            Some(entry) if !is_image(&entry.path) => self.status = Status::NoPreview,
+            Some(entry) => match self.fresh_cached(&entry) {
                 Some(shown) => {
                     self.current = Some(shown);
                     self.status = Status::Ready;
                 }
                 None => {
                     self.status = Status::Loading;
-                    self.decode_in_background(path, Some(generation), window, cx);
+                    self.decode_in_background(entry, Some(generation), window, cx);
                 }
             },
         }
 
         // Collect first: starting a decode needs `&mut self`, which the filter would block.
-        let to_prefetch: Vec<PathBuf> = neighbours
+        let to_prefetch: Vec<FileEntry> = neighbours
             .into_iter()
-            .filter(|path| is_image(path) && !self.cache.contains(path))
+            .filter(|entry| {
+                is_image(&entry.path)
+                    && !self.in_flight.contains(&entry.path)
+                    && self.fresh_cached(entry).is_none()
+            })
             .collect();
-        for path in to_prefetch {
-            self.decode_in_background(path, None, window, cx);
+        for entry in to_prefetch {
+            self.decode_in_background(entry, None, window, cx);
         }
         cx.notify();
     }
@@ -155,21 +166,33 @@ impl ViewerView {
     /// when it finishes, if the selection has not moved on. Every result goes into the cache.
     fn decode_in_background(
         &mut self,
-        path: PathBuf,
+        entry: FileEntry,
         generation: Option<u64>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let path = entry.path.clone();
+        let stamp = stamp_of(&entry);
+        self.in_flight.insert(path.clone());
         cx.spawn_in(window, async move |this, cx| {
             let task_path = path.clone();
             let result = cx
-                .background_spawn(async move { load_for_display(&task_path) })
+                .background_spawn(async move { load_for_display(&task_path, stamp) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.finish_decode(path, generation, result, window, cx)
             });
         })
         .detach();
+    }
+
+    /// The cached image for `entry`, if it is still the file that was decoded.
+    fn fresh_cached(&mut self, entry: &FileEntry) -> Option<Shown> {
+        let stamp = stamp_of(entry);
+        self.cache
+            .get(&entry.path)
+            .filter(|shown| shown.stamp == stamp)
+            .cloned()
     }
 
     /// Stores a finished decode and, if it is for the current selection, shows it.
@@ -181,6 +204,7 @@ impl ViewerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.in_flight.remove(&path);
         let is_current = generation == Some(self.generation);
         match result {
             Ok((shown, bytes)) => {
@@ -370,7 +394,12 @@ fn status_text(status: &Status) -> String {
 
 /// True for files the viewer can decode today.
 fn is_image(path: &Path) -> bool {
-    FileKind::from_path(path) == FileKind::Image
+    is_supported(path)
+}
+
+/// Size and modification time of a file, as the list shows them.
+fn stamp_of(entry: &FileEntry) -> (u64, i64) {
+    (entry.size, entry.mtime_ns())
 }
 
 /// Size of the image in logical pixels at actual size (one image pixel per screen pixel).
@@ -394,7 +423,7 @@ fn fit_zoom(panel: (f32, f32), actual: (f32, f32)) -> f32 {
 
 /// Decodes a file and converts it for GPUI. Runs on a background thread. Returns the image
 /// and the number of bytes it takes up in the cache.
-fn load_for_display(path: &Path) -> Result<(Shown, usize), String> {
+fn load_for_display(path: &Path, stamp: (u64, i64)) -> Result<(Shown, usize), String> {
     let pixels = decode(path).map_err(|error| error.to_string())?;
     let (width, height) = (pixels.width, pixels.height);
     let bytes = pixels.rgba.len();
@@ -410,6 +439,7 @@ fn load_for_display(path: &Path) -> Result<(Shown, usize), String> {
         image: Arc::new(render),
         width,
         height,
+        stamp,
     };
     Ok((shown, bytes))
 }

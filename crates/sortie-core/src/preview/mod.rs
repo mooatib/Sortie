@@ -4,4 +4,4 @@ pub mod cache;
 pub mod decode;
 
 pub use cache::{PreviewCache, neighbours};
-pub use decode::{Pixels, decode};
+pub use decode::{Pixels, decode, is_supported};

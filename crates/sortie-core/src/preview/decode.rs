@@ -64,7 +64,7 @@ pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
 }
 
 /// True for the extensions this decoder handles (case ignored).
-fn is_supported(path: &Path) -> bool {
+pub fn is_supported(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
     };
