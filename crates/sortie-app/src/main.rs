@@ -33,7 +33,9 @@ fn main() {
             Ok(window) => {
                 // An optional folder on the command line is scanned straight away.
                 if let Some(folder) = std::env::args_os().nth(1) {
+                    // A relative path is made absolute, so one folder always has one key.
                     let folder = std::path::PathBuf::from(folder);
+                    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
                     let _ = window.update(cx, |view, _window, cx| view.open_path(folder, cx));
                 }
                 cx.activate(true);

@@ -27,5 +27,13 @@ actions!(
         SortByType,
         /// Turns "include subfolders" on or off and rescans.
         ToggleSubfolders,
+        /// Shows the image at actual size (one image pixel per screen pixel).
+        ZoomToActual,
+        /// Fits the image to the panel.
+        FitToPanel,
+        /// Zooms the image in.
+        ZoomIn,
+        /// Zooms the image out.
+        ZoomOut,
     ]
 );
