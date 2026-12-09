@@ -176,8 +176,11 @@ fn filter_section(
         let text = if label == Label::None {
             "None"
         } else {
-            // Short names keep six buttons on one line.
-            &label.name()[..1]
+            // Short names keep six buttons on one line. `chars().next()` is safe for any name.
+            label
+                .name()
+                .get(..label.name().chars().next().map_or(0, char::len_utf8))
+                .unwrap_or("")
         };
         labels = labels.child(choice(
             ("filter-label", ix + 1),
@@ -198,23 +201,33 @@ fn filter_section(
         cx,
     ));
     let active_key = filter.tag.as_deref().map(sortie_core::tags::tag_key);
-    let listed = tags.iter().enumerate().filter(|(ix, name)| {
-        *ix < MAX_TAG_CHOICES
-            || active_key
-                .as_deref()
-                .is_some_and(|key| sortie_core::tags::tag_key(name) == key)
-    });
-    for (ix, name) in listed {
-        let is_active = active_key
+    let is_active_name = |name: &str| {
+        active_key
             .as_deref()
-            .is_some_and(|key| sortie_core::tags::tag_key(name) == key);
-        tag_row = tag_row.child(choice(
-            ("filter-tag", ix + 1),
-            name.clone(),
-            is_active,
-            filter.clone().with_tag(Some(name.clone())),
-            cx,
-        ));
+            .is_some_and(|key| sortie_core::tags::tag_key(name) == key)
+    };
+    let mut listed: Vec<String> = tags.iter().take(MAX_TAG_CHOICES).cloned().collect();
+    // The active tag is always shown, even if this folder has no file with it.
+    if let Some(active) = filter.tag.as_deref()
+        && !listed.iter().any(|name| is_active_name(name))
+    {
+        listed.push(active.to_string());
+    }
+    for name in listed {
+        // Key the element on the tag, not its position, so ids stay put when counts reorder.
+        let id = tag_element_id(&name);
+        let active = is_active_name(&name);
+        tag_row = tag_row.child(
+            choice(
+                ("filter-tag", id),
+                name.clone(),
+                active,
+                filter.clone().with_tag(Some(name)),
+                cx,
+            )
+            .max_w(px(220.))
+            .overflow_hidden(),
+        );
     }
     section = section.child(tag_row);
 
@@ -235,6 +248,15 @@ fn filter_section(
             );
     }
     section
+}
+
+/// A stable numeric id for a tag's button (hash of its case-insensitive key).
+fn tag_element_id(name: &str) -> usize {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    sortie_core::tags::tag_key(name).hash(&mut hasher);
+    // Truncating on 32-bit targets is fine: it is only an element id.
+    hasher.finish() as usize
 }
 
 /// A wrapping row of small controls.

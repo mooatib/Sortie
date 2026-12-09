@@ -230,6 +230,9 @@ impl FileListView {
 
     /// Shows only the rows that pass `filter`.
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
         let before = self.selected_path();
         let position = self.selected_position();
         self.filter = filter;

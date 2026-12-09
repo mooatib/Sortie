@@ -274,10 +274,18 @@ impl Session {
             .collect()
     }
 
-    /// Every tag known to the session (for the filter's tag picker), most used first, then
-    /// alphabetical.
+    /// Tags that at least one row in this session has (for the filter's tag picker), most
+    /// used first, then alphabetical. Tags only known from the database are left out, since
+    /// filtering by them would show nothing.
     pub fn tags_in_use(&self) -> Vec<String> {
-        self.tag_suggestions("", usize::MAX)
+        let mut used: Vec<(&TagUse, &String)> = self
+            .tag_use
+            .iter()
+            .filter(|(_, tag)| tag.rows > 0)
+            .map(|(key, tag)| (tag, key))
+            .collect();
+        used.sort_by(|a, b| b.0.rows.cmp(&a.0.rows).then_with(|| a.1.cmp(b.1)));
+        used.into_iter().map(|(tag, _)| tag.name.clone()).collect()
     }
 
     /// What the rows at `indices` have in common. Out-of-range indices are skipped.
@@ -489,10 +497,12 @@ mod tests {
     }
 
     #[test]
-    fn tags_in_use_lists_every_known_tag() {
+    fn tags_in_use_lists_only_tags_with_rows() {
         let mut s = session().with_known_tags(["zeta".to_string()]);
         s.add_tag_many(&[0, 1], "Sky").expect("valid");
-        assert_eq!(s.tags_in_use(), vec!["Sky", "zeta"]);
+        assert_eq!(s.tags_in_use(), vec!["Sky"]);
+        s.remove_tag_many(&[0, 1], "sky");
+        assert!(s.tags_in_use().is_empty());
     }
 
     #[test]
