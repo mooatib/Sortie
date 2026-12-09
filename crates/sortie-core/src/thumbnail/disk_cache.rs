@@ -74,7 +74,26 @@ impl ThumbnailDiskCache {
         for item in fs::read_dir(&self.dir)? {
             let Ok(item) = item else { continue };
             let path = item.path();
-            if path.extension().and_then(|e| e.to_str()) != Some(ENTRY_EXT) {
+            let ext = path.extension().and_then(|e| e.to_str());
+            if ext == Some("tmp") {
+                // Left behind by a crash between create and rename. Only dot-files named by
+                // `put` and older than a minute (so a write in progress is safe) are removed.
+                let stale = item
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 60);
+                if stale
+                    && path
+                        .file_name()
+                        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+                {
+                    let _ = fs::remove_file(&path);
+                }
+                continue;
+            }
+            if ext != Some(ENTRY_EXT) {
                 continue;
             }
             let Ok(meta) = item.metadata() else { continue };

@@ -45,6 +45,9 @@ pub enum ViewMode {
     Grid,
 }
 
+/// Largest size of the on-disk thumbnail cache: 500 MB.
+const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
+
 /// A thumbnail ready to draw, with its size in bytes for the memory budget.
 type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
 
@@ -71,6 +74,8 @@ pub struct FileListView {
     grid_width: Option<f32>,
     /// Where thumbnails are cached on disk. `None` turns the disk cache off.
     thumb_dir: Option<PathBuf>,
+    /// True once the disk cache has been pruned in this run.
+    cache_pruned: bool,
     /// Thumbnails ready to draw, least recently used evicted first.
     thumbs: PreviewCache<Arc<RenderImage>>,
     /// Every path ever inserted into `thumbs` since the last reset, so they can be freed.
@@ -102,6 +107,7 @@ impl FileListView {
             columns: 4,
             grid_width: None,
             thumb_dir,
+            cache_pruned: false,
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
             thumb_keys: HashSet::new(),
             thumbs_in_flight: HashSet::new(),
@@ -145,6 +151,7 @@ impl FileListView {
 
     /// Replaces the session after a scan. The session must already be sorted.
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.prune_disk_cache(cx);
         let before = self.selected_path();
         self.session = session;
         self.selected_row = None;
@@ -154,6 +161,22 @@ impl FileListView {
         self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
         cx.notify();
+    }
+
+    /// Trims the on-disk thumbnail cache to `DISK_CACHE_BUDGET`, once per run, off the UI thread.
+    fn prune_disk_cache(&mut self, cx: &mut Context<Self>) {
+        if self.cache_pruned {
+            return;
+        }
+        self.cache_pruned = true;
+        let Some(dir) = self.thumb_dir.clone() else {
+            return;
+        };
+        cx.background_spawn(async move {
+            // Best effort: a missing directory or a failed removal is not worth reporting.
+            let _ = ThumbnailDiskCache::new(dir).prune(DISK_CACHE_BUDGET);
+        })
+        .detach();
     }
 
     /// Sorts by `key`. Choosing the current key again reverses the direction.
@@ -733,7 +756,7 @@ fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> Thumb
         Some(cache) => thumbnail::load(entry, DEFAULT_MAX_SIDE, cache),
         None => thumbnail::generate(&entry.path, DEFAULT_MAX_SIDE),
     }
-    .map_err(|_| ())?;
+    .map_err(|error| eprintln!("thumbnail failed: {error}"))?;
     let bytes = thumb.rgba.len();
     let mut rgba = thumb.rgba;
     // GPUI draws BGRA, so the red and blue channels of every pixel are swapped.
