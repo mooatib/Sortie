@@ -370,7 +370,7 @@ impl ProcessPanel {
                             this.replan(cx);
                         }
                     }
-                    Ok(Ok(None)) | Err(_) => {} // Cancelled, or the picker was dropped.
+                    Ok(Ok(None)) | Err(_) => {}
                     Ok(Err(err)) => {
                         this.notice = Some(format!("Could not open the folder picker: {err}"));
                         cx.notify();
