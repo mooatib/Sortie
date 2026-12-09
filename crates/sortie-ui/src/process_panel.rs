@@ -1,13 +1,17 @@
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::time::Duration;
 
 use gpui::{
     ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Stateful,
     Window, div, prelude::*, px, rgb, uniform_list,
 };
+use sortie_core::db;
 use sortie_core::{
-    CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternInput, PlanError,
-    PlanItem, PlannedOp, SkipReason, Strategy, build_plan, read_metadata,
+    CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OsTrash, OutputSettings,
+    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Strategy,
+    UndoReport, build_plan, execute, read_metadata, undo_run,
 };
 
 use crate::actions::CloseProcess;
@@ -26,6 +30,55 @@ const PRESETS: [(&str, &str); 5] = [
     ("No folders", ""),
 ];
 
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+const MAX_ERRORS_SHOWN: usize = 200;
+
+enum RunStatus {
+    Idle,
+    Running {
+        cancel: CancelFlag,
+        progress: Option<Progress>,
+    },
+    Finished(RunReport),
+    Failed(String),
+}
+
+enum UndoStatus {
+    Idle,
+    Working,
+    Done(UndoReport),
+    Failed(String),
+}
+
+enum RunMessage {
+    Progress(Progress),
+    Finished(Result<RunReport, String>),
+}
+
+fn run_copy(
+    db_path: &Path,
+    plan: &OperationPlan,
+    cancel: &CancelFlag,
+    sender: &Sender<RunMessage>,
+) -> Result<RunReport, String> {
+    let conn = db::open(db_path).map_err(|err| err.to_string())?;
+    execute(plan, &conn, cancel, &mut |progress| {
+        let _ = sender.send(RunMessage::Progress(progress));
+    })
+    .map_err(|err| err.to_string())
+}
+
+fn undo_last(db_path: &Path, run_id: i64) -> Result<UndoReport, String> {
+    let conn = db::open(db_path).map_err(|err| err.to_string())?;
+    undo_run(run_id, &conn, &OsTrash).map_err(|err| err.to_string())
+}
+
+fn find_undoable_run(db_path: &Path) -> Option<i64> {
+    let conn = db::open(db_path).ok()?;
+    Journal::new(&conn).last_undoable_run().ok().flatten()
+}
+
 pub struct CloseRequested;
 
 pub struct ProcessPanel {
@@ -38,6 +91,11 @@ pub struct ProcessPanel {
     plan: Option<Result<OperationPlan, PlanError>>,
     generation: u64,
     notice: Option<String>,
+    db_path: Option<PathBuf>,
+    run: RunStatus,
+    undo: UndoStatus,
+    undo_target: Option<i64>,
+    plan_consumed: bool,
     focus: FocusHandle,
 }
 
@@ -50,7 +108,12 @@ impl Focusable for ProcessPanel {
 }
 
 impl ProcessPanel {
-    pub fn new(root: PathBuf, items: Vec<PlanItem>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        root: PathBuf,
+        items: Vec<PlanItem>,
+        db_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let panel = Self {
             root,
             items,
@@ -61,9 +124,15 @@ impl ProcessPanel {
             plan: None,
             generation: 0,
             notice: None,
+            db_path,
+            run: RunStatus::Idle,
+            undo: UndoStatus::Idle,
+            undo_target: None,
+            plan_consumed: false,
             focus: cx.focus_handle(),
         };
         panel.load_dates(cx);
+        panel.refresh_undo_target(cx);
         panel
     }
 
@@ -95,6 +164,7 @@ impl ProcessPanel {
 
     fn replan(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.plan_consumed = false;
         let generation = self.generation;
         self.plan = None;
         cx.notify();
@@ -118,7 +188,152 @@ impl ProcessPanel {
         .detach();
     }
 
+    fn busy(&self) -> bool {
+        matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
+    }
+
+    fn can_run(&self) -> bool {
+        let has_work = matches!(&self.plan, Some(Ok(plan)) if !plan.operations.is_empty());
+        has_work
+            && self.settings.strategy == Strategy::Copy
+            && self.db_path.is_some()
+            && !self.plan_consumed
+            && !self.busy()
+    }
+
+    fn refresh_undo_target(&self, cx: &mut Context<Self>) {
+        let Some(db_path) = self.db_path.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { find_undoable_run(&db_path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.undo_target = found;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_run(&mut self, cx: &mut Context<Self>) {
+        if !self.can_run() {
+            return;
+        }
+        let (Some(db_path), Some(Ok(plan))) = (self.db_path.clone(), &self.plan) else {
+            return;
+        };
+        let plan = plan.clone();
+        let run_generation = self.generation;
+        let cancel = CancelFlag::new();
+        self.run = RunStatus::Running {
+            cancel: cancel.clone(),
+            progress: None,
+        };
+        self.undo = UndoStatus::Idle;
+        cx.notify();
+        let (sender, receiver) = channel();
+        cx.background_spawn(async move {
+            let result = run_copy(&db_path, &plan, &cancel, &sender);
+            let _ = sender.send(RunMessage::Finished(result));
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                let mut latest = None;
+                let mut outcome = None;
+                loop {
+                    match receiver.try_recv() {
+                        Ok(RunMessage::Progress(progress)) => latest = Some(progress),
+                        Ok(RunMessage::Finished(result)) => {
+                            outcome = Some(result);
+                            break;
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            outcome = Some(Err("the run stopped unexpectedly".to_string()));
+                            break;
+                        }
+                    }
+                }
+                let done = outcome.is_some();
+                let updated = this.update(cx, |this, cx| {
+                    this.apply_run_update(latest, outcome, run_generation, cx)
+                });
+                if done || updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_run_update(
+        &mut self,
+        latest: Option<Progress>,
+        outcome: Option<Result<RunReport, String>>,
+        run_generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(progress), RunStatus::Running { progress: slot, .. }) = (latest, &mut self.run)
+        {
+            *slot = Some(progress);
+        }
+        match outcome {
+            None => {}
+            Some(result) => {
+                match result {
+                    Ok(report) => self.run = RunStatus::Finished(report),
+                    Err(message) => self.run = RunStatus::Failed(message),
+                }
+                if run_generation == self.generation {
+                    self.plan_consumed = true;
+                }
+                self.refresh_undo_target(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_run(&mut self, cx: &mut Context<Self>) {
+        if let RunStatus::Running { cancel, .. } = &self.run {
+            cancel.cancel();
+            cx.notify();
+        }
+    }
+
+    fn start_undo(&mut self, cx: &mut Context<Self>) {
+        let (Some(db_path), Some(run_id)) = (self.db_path.clone(), self.undo_target) else {
+            return;
+        };
+        if self.busy() {
+            return;
+        }
+        self.undo = UndoStatus::Working;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { undo_last(&db_path, run_id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.undo = match result {
+                    Ok(report) => UndoStatus::Done(report),
+                    Err(message) => UndoStatus::Failed(message),
+                };
+                this.run = RunStatus::Idle;
+                this.refresh_undo_target(cx);
+                this.replan(cx);
+            });
+        })
+        .detach();
+    }
+
     fn set_strategy(&mut self, strategy: Strategy, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
         if self.settings.strategy != strategy {
             self.settings.strategy = strategy;
             self.replan(cx);
@@ -126,6 +341,9 @@ impl ProcessPanel {
     }
 
     fn set_preset(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
         let Some((_, text)) = PRESETS.get(index) else {
             return;
         };
@@ -137,7 +355,7 @@ impl ProcessPanel {
     }
 
     fn pick_target(&mut self, cx: &mut Context<Self>) {
-        if self.picker_open {
+        if self.picker_open || self.busy() {
             return;
         }
         self.picker_open = true;
@@ -171,6 +389,7 @@ impl ProcessPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        self.cancel_run(cx);
         cx.emit(CloseRequested);
     }
 
@@ -181,6 +400,116 @@ impl ProcessPanel {
                 Some(op_row(ix, op))
             })
             .collect()
+    }
+
+    fn run_section(&self, cx: &mut Context<Self>) -> Div {
+        let can_run = self.can_run();
+        let busy = self.busy();
+        let running = matches!(self.run, RunStatus::Running { .. });
+        let mut buttons = div().flex().flex_row().gap_2().items_center().child(
+            button("process-run", "Run")
+                .when(!can_run, |b| b.opacity(0.4))
+                .when(can_run, |b| b.bg(rgb(0x2d6a3d)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
+        );
+        if running {
+            buttons = buttons
+                .child(button("process-cancel", "Cancel").on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx)),
+                ));
+        }
+        if let Some(run_id) = self.undo_target {
+            buttons = buttons.child(
+                button("process-undo", "Undo last run")
+                    .when(busy, |b| b.opacity(0.4))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.start_undo(cx);
+                    })),
+            );
+            buttons = buttons.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x888888))
+                    .child(format!("run #{run_id}")),
+            );
+        }
+
+        let mut section = div().flex().flex_col().gap_1().child(buttons);
+        if self.settings.strategy != Strategy::Copy {
+            section = section.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x888888))
+                    .child("Run is only available for Copy. Move and Organize in place are preview only for now."),
+            );
+        } else if self.db_path.is_none() {
+            section = section.child(div().text_sm().text_color(rgb(0xe0a030)).child(
+                "No data folder found: a run cannot be journaled, so it cannot be started.",
+            ));
+        } else if self.plan_consumed {
+            section = section.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x888888))
+                    .child("This plan has run. Change a setting to plan again."),
+            );
+        }
+        section = match &self.run {
+            RunStatus::Idle => section,
+            RunStatus::Running { progress, .. } => {
+                section.child(div().text_sm().child(match progress {
+                    Some(p) => format!(
+                        "Copying {} of {}: {}",
+                        p.finished + 1,
+                        p.total,
+                        p.current.display()
+                    ),
+                    None => "Starting…".to_string(),
+                }))
+            }
+            RunStatus::Finished(report) => {
+                let head = format!(
+                    "{} {} copied, {} failed{}",
+                    report.done,
+                    plural(report.done),
+                    report.failed.len(),
+                    if report.cancelled { ", cancelled" } else { "" }
+                );
+                section
+                    .child(div().text_sm().child(head))
+                    .when(!report.failed.is_empty(), |s| {
+                        s.child(error_list("run-errors", &report.failed))
+                    })
+            }
+            RunStatus::Failed(message) => section.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xe0a030))
+                    .child(format!("The run failed: {message}")),
+            ),
+        };
+        section = match &self.undo {
+            UndoStatus::Idle => section,
+            UndoStatus::Working => section.child(div().text_sm().child("Undoing…")),
+            UndoStatus::Done(report) => section
+                .child(div().text_sm().child(format!(
+                    "Undo of run #{}: {} {} sent to the trash, {} left alone",
+                    report.run_id,
+                    report.undone,
+                    plural(report.undone),
+                    report.problems.len()
+                )))
+                .when(!report.problems.is_empty(), |s| {
+                    s.child(error_list("undo-problems", &report.problems))
+                }),
+            UndoStatus::Failed(message) => section.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xe0a030))
+                    .child(format!("Undo failed: {message}")),
+            ),
+        };
+        section
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
@@ -284,6 +613,40 @@ impl ProcessPanel {
     }
 }
 
+fn error_list(id: &'static str, errors: &[(PathBuf, String)]) -> Stateful<Div> {
+    let mut list = div()
+        .id(id)
+        .max_h(px(140.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .px_2()
+        .text_sm();
+    for (ix, (path, message)) in errors.iter().take(MAX_ERRORS_SHOWN).enumerate() {
+        list = list.child(
+            div()
+                .id((id, ix))
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(div().flex_1().truncate().child(path.display().to_string()))
+                .child(div().text_color(rgb(0xe0a030)).child(message.clone())),
+        );
+    }
+    if errors.len() > MAX_ERRORS_SHOWN {
+        list = list.child(
+            div()
+                .text_color(rgb(0x888888))
+                .child(format!("and {} more", errors.len() - MAX_ERRORS_SHOWN)),
+        );
+    }
+    list
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "file" } else { "files" }
+}
+
 fn summary_text(plan: &OperationPlan) -> String {
     let mut parts = Vec::new();
     if plan.copy_count() > 0 {
@@ -360,6 +723,7 @@ fn button(id: impl Into<gpui::ElementId>, label: impl Into<String>) -> Stateful<
 impl Render for ProcessPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let controls = self.controls(cx);
+        let run_section = self.run_section(cx);
         let body = match &self.plan {
             None => div()
                 .p_3()
@@ -457,7 +821,7 @@ impl Render for ProcessPanel {
                     .gap_3()
                     .child(div().text_lg().child("Process"))
                     .child(div().flex_1().text_color(rgb(0x888888)).child(format!(
-                        "{count} kept {}. Preview only: nothing is copied or moved.",
+                        "{count} kept {}. Copy can run; Move and Organize in place are preview only.",
                         if count == 1 { "file" } else { "files" }
                     )))
                     .child(
@@ -467,6 +831,7 @@ impl Render for ProcessPanel {
                     ),
             )
             .child(controls)
+            .child(run_section)
             .when_some(self.notice.clone(), |col, notice| {
                 col.child(div().text_color(rgb(0xe0a030)).child(notice))
             })

@@ -1,0 +1,68 @@
+use std::path::PathBuf;
+
+use super::JournalError;
+use crate::hash::QuickHash;
+
+macro_rules! text_enum {
+    ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+
+            pub fn parse(text: &str) -> Result<Self, JournalError> {
+                match text {
+                    $($text => Ok(Self::$variant),)+
+                    other => Err(JournalError::Corrupt(format!(
+                        "unknown {} {other:?}",
+                        stringify!($name)
+                    ))),
+                }
+            }
+        }
+    };
+}
+
+text_enum!(RunState {
+    Running => "running",
+    Finished => "finished",
+    Cancelled => "cancelled",
+    Undone => "undone",
+    PartlyUndone => "partly_undone",
+});
+
+text_enum!(OpState {
+    Planned => "planned",
+    Started => "started",
+    Done => "done",
+    Failed => "failed",
+    Skipped => "skipped",
+    Undone => "undone",
+    UndoFailed => "undo_failed",
+});
+
+text_enum!(JournalKind {
+    Copy => "copy",
+    Mkdir => "mkdir",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalOp {
+    pub id: i64,
+    pub run_id: i64,
+    pub seq: i64,
+    pub kind: JournalKind,
+    pub source: Option<PathBuf>,
+    pub destination: PathBuf,
+    pub state: OpState,
+    pub size: Option<u64>,
+    pub hash: Option<QuickHash>,
+    pub error: Option<String>,
+}

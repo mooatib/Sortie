@@ -57,7 +57,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         schema::migrate(&mut conn).expect("second migrate is a no-op");
     }
 

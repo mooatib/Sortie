@@ -5,6 +5,7 @@ pub mod file_entry;
 pub mod filter;
 pub mod format;
 pub mod hash;
+pub mod journal;
 pub mod metadata;
 pub mod plan;
 pub mod preview;
@@ -19,6 +20,11 @@ pub use decision::{Counters, Decision};
 pub use error::{MetadataError, PreviewError, ScanError};
 pub use file_entry::{FileEntry, FileKind};
 pub use filter::Filter;
+pub use journal::{
+    CancelFlag, CopyError, Journal, JournalError, JournalKind, JournalOp, OpState, OsTrash,
+    Progress, RecoverError, RecoverReport, RunError, RunReport, RunState, Trash, TrashError,
+    UndoError, UndoReport, execute, recover_interrupted, undo_run,
+};
 pub use metadata::{Metadata, read_metadata};
 pub use plan::{
     CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternError, PatternInput,

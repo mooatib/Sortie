@@ -34,7 +34,30 @@ CREATE TABLE file_tags (
 CREATE INDEX file_tags_by_tag ON file_tags (tag_id);
 ";
 
-const MIGRATIONS: [&str; 2] = [V1, V2];
+const V3: &str = "
+CREATE TABLE runs (
+    id         INTEGER PRIMARY KEY,
+    kind       TEXT NOT NULL,
+    created_ns INTEGER NOT NULL,
+    state      TEXT NOT NULL
+);
+CREATE TABLE journal_ops (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id),
+    seq         INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    source      BLOB,
+    destination BLOB NOT NULL,
+    state       TEXT NOT NULL,
+    size        INTEGER,
+    hash        BLOB,
+    error       TEXT,
+    UNIQUE (run_id, seq)
+);
+CREATE INDEX journal_ops_by_state ON journal_ops (state);
+";
+
+const MIGRATIONS: [&str; 3] = [V1, V2, V3];
 
 pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     for (index, sql) in MIGRATIONS.iter().enumerate() {
@@ -90,7 +113,7 @@ mod tests {
     fn v1_database_migrates_losslessly() {
         let mut conn = v1_database();
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 2);
+        assert_eq!(version(&conn), 3);
         let rows: Vec<(i64, i64, i64, i64, i64, Vec<u8>)> = conn
             .prepare("SELECT id, decision, rating, label, size, quick_hash FROM files ORDER BY id")
             .expect("prepare")
@@ -122,7 +145,7 @@ mod tests {
         let mut conn = v1_database();
         migrate(&mut conn).expect("first");
         migrate(&mut conn).expect("second");
-        assert_eq!(version(&conn), 2);
+        assert_eq!(version(&conn), 3);
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("count");
@@ -142,6 +165,36 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("count");
         assert_eq!(count, 2, "decisions are intact");
+    }
+
+    #[test]
+    fn v2_database_migrates_to_v3_and_keeps_its_rows() {
+        let mut conn = v1_database();
+        conn.execute_batch(V2).expect("v2");
+        conn.pragma_update(None, "user_version", 2)
+            .expect("version");
+        conn.execute("INSERT INTO tags (name) VALUES ('Sky')", [])
+            .expect("tag");
+        migrate(&mut conn).expect("migrate");
+        assert_eq!(version(&conn), 3);
+        let files: i64 = conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .expect("files");
+        let tags: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+            .expect("tags");
+        assert_eq!((files, tags), (2, 1));
+        conn.execute(
+            "INSERT INTO runs (kind, created_ns, state) VALUES ('copy', 1, 'running')",
+            [],
+        )
+        .expect("run");
+        conn.execute(
+            "INSERT INTO journal_ops (run_id, seq, kind, destination, state)
+             VALUES (1, 0, 'copy', x'61', 'planned')",
+            [],
+        )
+        .expect("op");
     }
 
     #[test]
