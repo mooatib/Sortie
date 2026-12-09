@@ -77,5 +77,9 @@ actions!(
         ZoomIn,
         /// Zooms the image out.
         ZoomOut,
+        /// Opens the Process preview for the kept files.
+        ShowProcess,
+        /// Closes the Process preview.
+        CloseProcess,
     ]
 );

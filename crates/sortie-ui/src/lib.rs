@@ -3,6 +3,7 @@
 mod actions;
 mod file_list;
 mod left_panel;
+mod process_panel;
 mod right_panel;
 mod tag_input;
 mod viewer;
@@ -38,8 +39,8 @@ macro_rules! mod_key {
 }
 
 /// Context of the window's bindings. `!TagInput` keeps them from firing while the user types a
-/// tag: a digit or `p` typed there must be text, not a rating or a Keep.
-const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput";
+/// tag: a digit or `p` typed there must be text (and the Process preview has no such shortcuts), not a rating or a Keep.
+const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel";
 
 /// Registers the window's key bindings. Call once at startup.
 pub fn bind_keys(cx: &mut App) {
@@ -78,7 +79,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(mod_key!("9"), SetLabelPurple, context),
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
+        KeyBinding::new(mod_key!("e"), ShowProcess, context),
     ]);
+    // The Process preview closes with Escape while it has focus.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        CloseProcess,
+        Some(process_panel::KEY_CONTEXT),
+    )]);
     // Editing keys of the tag input. They only apply while it has focus.
     let tag_context = Some(tag_input::KEY_CONTEXT);
     cx.bind_keys([

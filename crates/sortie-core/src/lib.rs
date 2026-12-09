@@ -8,6 +8,7 @@ pub mod filter;
 pub mod format;
 pub mod hash;
 pub mod metadata;
+pub mod plan;
 pub mod preview;
 pub mod scan;
 pub mod selection;
@@ -21,6 +22,11 @@ pub use error::{MetadataError, PreviewError, ScanError};
 pub use file_entry::{FileEntry, FileKind};
 pub use filter::Filter;
 pub use metadata::{Metadata, read_metadata};
+pub use plan::{
+    CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternError, PatternInput,
+    PlanError, PlanItem, PlannedOp, SkipReason, Skipped, Strategy, build_plan, items_at,
+    keep_items,
+};
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
