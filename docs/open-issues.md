@@ -46,6 +46,12 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **The cross-device move path was only tested through an injected rename error**, not on two real filesystems, and Move, Organize and their undo were not run by hand in a window.
 - **A symlink cannot be moved across filesystems** and is reported as a per-file error; decide whether that should instead recreate the link.
 
+## From Rejected files (Phase D step 9d)
+
+- **Copy also moves rejected files by default.** `move_rejected` is on for every strategy, so a Copy run relocates rejects out of the source folder. The preview lists them as moves, but a user who chose Copy may not expect it. Decide whether the default should depend on the strategy. Found in `crates/sortie-core/src/plan/mod.rs`.
+- **The Process header counts rejects from the session, not the plan.** Files already in `_rejected` or vanished are counted although the plan skips them. Fix: build the count from the `OperationPlan`. Found in `crates/sortie-ui/src/process_panel.rs`.
+- **Reject moves were not run by hand in a window.**
+
 ## From the comment removal (PR #18)
 
 - **Magic numbers lost their explanations.** Stripping comments left unexplained constants: `8 + 2 + 12 + 8` and the TIFF test bytes in `crates/sortie-core/src/preview/raw.rs` and `decode.rs`, and the civil-date arithmetic in `format.rs` and `plan/date.rs`. Fix: named constants or helper functions, as CLAUDE.md asks.

@@ -96,7 +96,7 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 - Undo moves files back; refuses (and reports) if the original location is now occupied.
 
 ### Step 9d. Rejected files — PRC-03
-- Move rejected files into `_rejected` (location to confirm in this step: inside the source folder by default). Undo moves them back.
+- Move rejected files into `_rejected` (decided: directly inside the source folder, flat, whatever the output strategy; a toggle in the Process panel turns it off). Undo moves them back.
 
 ### Step 9e. Write tags as XMP sidecars — TAG-06 (sidecar-only MVP)
 - Sidecar creation is a planned, previewed, journaled operation.

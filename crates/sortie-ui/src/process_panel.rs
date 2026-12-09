@@ -84,6 +84,7 @@ pub struct CloseRequested;
 pub struct ProcessPanel {
     root: PathBuf,
     items: Vec<PlanItem>,
+    rejects: Vec<PlanItem>,
     dates_ready: bool,
     settings: OutputSettings,
     preset: usize,
@@ -112,12 +113,14 @@ impl ProcessPanel {
     pub fn new(
         root: PathBuf,
         items: Vec<PlanItem>,
+        rejects: Vec<PlanItem>,
         db_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Self {
         let panel = Self {
             root,
             items,
+            rejects,
             dates_ready: false,
             settings: OutputSettings::default(),
             preset: 0,
@@ -174,11 +177,12 @@ impl ProcessPanel {
             return;
         }
         let items = self.items.clone();
+        let rejects = self.rejects.clone();
         let root = self.root.clone();
         let settings = self.settings.clone();
         cx.spawn(async move |this, cx| {
             let plan = cx
-                .background_spawn(async move { build_plan(&items, &root, &settings) })
+                .background_spawn(async move { build_plan(&items, &rejects, &root, &settings) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if generation == this.generation {
@@ -282,11 +286,14 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                let did_work = matches!(&result, Ok(report) if report.done > 0);
                 match result {
                     Ok(report) => self.run = RunStatus::Finished(report),
                     Err(message) => self.run = RunStatus::Failed(message),
                 }
-                if self.settings.strategy != Strategy::Copy {
+                let moved =
+                    did_work && matches!(&self.plan, Some(Ok(plan)) if plan.move_count() > 0);
+                if run_generation == self.generation && moved {
                     self.sources_moved = true;
                 }
                 if run_generation == self.generation {
@@ -324,6 +331,7 @@ impl ProcessPanel {
                     Err(message) => UndoStatus::Failed(message),
                 };
                 this.run = RunStatus::Idle;
+                this.sources_moved = false;
                 this.refresh_undo_target(cx);
                 this.replan(cx);
             });
@@ -339,6 +347,14 @@ impl ProcessPanel {
             self.settings.strategy = strategy;
             self.replan(cx);
         }
+    }
+
+    fn toggle_move_rejected(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.settings.move_rejected = !self.settings.move_rejected;
+        self.replan(cx);
     }
 
     fn set_preset(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -538,6 +554,21 @@ impl ProcessPanel {
             );
         }
 
+        let move_rejected = self.settings.move_rejected;
+        let rejected_row = div()
+            .flex()
+            .flex_row()
+            .gap_2()
+            .items_center()
+            .child(div().w(px(80.)).child("Rejected"))
+            .child(
+                button("toggle-move-rejected", "Move rejected to _rejected")
+                    .when(move_rejected, |b| b.bg(rgb(0x2d4f7c)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_move_rejected(cx);
+                    })),
+            );
+
         let target_text = match (self.settings.strategy, &self.settings.target) {
             (Strategy::OrganizeInPlace, _) => {
                 format!("inside {}", self.root.display())
@@ -604,6 +635,7 @@ impl ProcessPanel {
             .child(strategy_row)
             .child(target_row)
             .child(pattern_row)
+            .child(rejected_row)
             .child(
                 div()
                     .pl(px(88.))
@@ -822,7 +854,12 @@ impl Render for ProcessPanel {
                     .into_any_element()
             }
         };
-        let count = self.items.len();
+        let kept = self.items.len();
+        let rejected = if self.settings.move_rejected {
+            self.rejects.len()
+        } else {
+            0
+        };
         div()
             .id("process-panel")
             .key_context(KEY_CONTEXT)
@@ -845,8 +882,9 @@ impl Render for ProcessPanel {
                     .gap_3()
                     .child(div().text_lg().child("Process"))
                     .child(div().flex_1().text_color(rgb(0x888888)).child(format!(
-                        "{count} kept {}. Copy can run; Move and Organize in place are preview only.",
-                        if count == 1 { "file" } else { "files" }
+                        "{kept} kept {}, {rejected} rejected {} to move. Review the preview, then run.",
+                        if kept == 1 { "file" } else { "files" },
+                        if rejected == 1 { "file" } else { "files" }
                     )))
                     .child(
                         button("process-close", "Close (Esc)").on_click(

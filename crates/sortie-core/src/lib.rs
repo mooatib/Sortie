@@ -29,7 +29,7 @@ pub use metadata::{Metadata, read_metadata};
 pub use plan::{
     CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternError, PatternInput,
     PlanError, PlanItem, PlannedOp, SkipReason, Skipped, Strategy, build_plan, items_at,
-    keep_items,
+    keep_items, reject_items,
 };
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;

@@ -793,3 +793,72 @@ fn the_default_move_never_replaces_an_existing_file() {
     assert_eq!(fs::read(&target).expect("read"), b"precious");
     assert!(a.exists());
 }
+
+fn reject_plan(setup: &Setup, names: &[&str]) -> (Vec<PathBuf>, OperationPlan) {
+    let src = setup.dir.path().join("src");
+    let rejects: Vec<crate::plan::PlanItem> = names
+        .iter()
+        .map(|name| crate::plan::PlanItem {
+            path: src.join(name),
+            date: None,
+            tags: crate::tags::TagSet::default(),
+        })
+        .collect();
+    let settings = crate::plan::OutputSettings {
+        strategy: crate::plan::Strategy::OrganizeInPlace,
+        ..crate::plan::OutputSettings::default()
+    };
+    let plan = crate::plan::build_plan(&[], &rejects, &src, &settings).expect("plan");
+    (rejects.into_iter().map(|i| i.path).collect(), plan)
+}
+
+#[test]
+fn rejects_are_executed_into_rejected_and_undone() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let (_, plan) = reject_plan(&setup, &["a.jpg"]);
+    let rejected = setup.dir.path().join("src").join("_rejected");
+    let report = setup.run(&plan);
+    assert_eq!(report.done, 1);
+    assert!(!a.exists());
+    assert_eq!(fs::read(rejected.join("a.jpg")).expect("moved"), b"alpha");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert_eq!(fs::read(&a).expect("restored"), b"alpha");
+    assert!(!rejected.exists());
+}
+
+#[test]
+fn undo_of_a_reject_refuses_when_the_original_place_is_occupied() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let (_, plan) = reject_plan(&setup, &["a.jpg"]);
+    let rejected = setup.dir.path().join("src").join("_rejected");
+    let report = setup.run(&plan);
+    fs::write(&a, b"someone else").expect("occupy");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.iter().any(|p| p.1.contains("occupied")));
+    assert_eq!(fs::read(&a).expect("kept"), b"someone else");
+    assert_eq!(fs::read(rejected.join("a.jpg")).expect("kept"), b"alpha");
+}
+
+#[test]
+fn a_reject_that_vanishes_after_planning_is_a_per_file_error() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let b = setup.source("b.jpg", b"beta");
+    let (_, plan) = reject_plan(&setup, &["a.jpg", "b.jpg"]);
+    fs::remove_file(&a).expect("vanish");
+    let report = setup.run(&plan);
+    assert_eq!(report.failed.len(), 1);
+    assert!(!b.exists());
+    assert!(
+        setup
+            .dir
+            .path()
+            .join("src")
+            .join("_rejected")
+            .join("b.jpg")
+            .exists()
+    );
+}
