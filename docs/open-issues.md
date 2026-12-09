@@ -23,3 +23,7 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **RAW files show a placeholder tile.** `thumbnail::generate` supports JPEG and PNG only. Use the embedded preview once step 5 (RAW preview) lands.
 - **Rating and tag badges are missing (LST-02).** Only the decision badge exists; add the others in Phase C step 7 when ratings and tags exist.
 - **Cold thumbnail generation of large JPEGs is slow** (about 2 minutes for 5,000 files of 12 MP, measured). The `image` crate decodes at full size. A DCT-scaled decode would need a new dependency, so it needs a justification first.
+
+## From the filters (Phase C step 8, PR #16)
+
+- **The left panel's filter section does not scroll.** The panel is a fixed 260 px wide, full-height column with no overflow handling. In a short window, many or long tag names can push "Clear filters", the counters and the error messages off screen with no way to reach them. Tag buttons are capped at 220 px wide, but the row can still grow tall. Fix: make the left panel scrollable, or cap the number of tag rows and move the rest into a dropdown. Found in `crates/sortie-ui/src/left_panel.rs`.
