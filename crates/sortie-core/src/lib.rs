@@ -15,6 +15,7 @@ pub mod session;
 pub mod sort;
 pub mod tags;
 pub mod thumbnail;
+pub mod xmp;
 
 pub use decision::{Counters, Decision};
 pub use error::{MetadataError, PreviewError, ScanError};
