@@ -1,32 +1,22 @@
-//! Makes a thumbnail from a JPEG or PNG file: decode, rotate by EXIF, shrink to fit.
-
 use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits};
 
 use super::ThumbnailError;
 
-/// Default longest side of a thumbnail, in pixels.
 pub const DEFAULT_MAX_SIDE: u32 = 256;
 
-/// Largest width or height the decoder accepts. Same limit as `preview::decode`.
 const MAX_SIDE: u32 = 20_000;
 
-/// Largest number of bytes the decoder may allocate. Same limit as `preview::decode`.
 const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 
-/// A small image as plain owned RGBA bytes. Holds no GUI types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thumbnail {
-    /// Width in pixels.
     pub width: u32,
-    /// Height in pixels.
     pub height: u32,
-    /// `width * height * 4` bytes, row by row, red-green-blue-alpha.
     pub rgba: Vec<u8>,
 }
 
-/// True for the extensions `generate` handles (case ignored).
 pub fn is_supported(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
@@ -34,8 +24,6 @@ pub fn is_supported(path: &Path) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
 }
 
-/// Decodes `path`, applies its EXIF orientation and shrinks it so neither side exceeds
-/// `max_side`, keeping the aspect ratio. A smaller image is never enlarged.
 pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError> {
     if !is_supported(path) {
         return Err(ThumbnailError::Unsupported {
@@ -59,7 +47,6 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
     let mut decoder = reader
         .into_decoder()
         .map_err(|source| map_image_error(path, source))?;
-    // The orientation must be read before the decoder is consumed by `from_decoder`.
     let orientation = decoder
         .orientation()
         .map_err(|source| map_image_error(path, source))?;
@@ -68,8 +55,6 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
     image.apply_orientation(orientation);
 
     if image.width() > max_side || image.height() > max_side {
-        // `thumbnail` keeps the aspect ratio and fits inside the box; it is much faster
-        // than `resize` with a high-quality filter, which matters for thousands of files.
         image = image.thumbnail(max_side, max_side);
     }
     let (width, height) = (image.width(), image.height());
@@ -80,7 +65,6 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
     })
 }
 
-/// Turns a decoder error into a `ThumbnailError`.
 fn map_image_error(path: &Path, error: ImageError) -> ThumbnailError {
     match error {
         ImageError::IoError(source) => ThumbnailError::Io {
@@ -111,7 +95,6 @@ mod tests {
         path
     }
 
-    /// A JPEG with an EXIF Orientation tag, built by splicing an APP1 segment after SOI.
     fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
         let mut plain = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut plain)
@@ -163,7 +146,6 @@ mod tests {
     fn orientation_is_applied() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("rotated.jpg");
-        // Orientation 6 means rotate 90 degrees: a 64x32 file shows as 32x64.
         std::fs::write(&path, jpeg_with_orientation(64, 32, 6)).expect("write");
         let thumb = generate(&path, 256).expect("generate");
         assert_eq!((thumb.width, thumb.height), (32, 64));

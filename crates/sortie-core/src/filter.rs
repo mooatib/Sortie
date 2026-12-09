@@ -1,59 +1,44 @@
-//! Which rows the list shows: filters by decision, rating, colour label and tag
-//! (FLT-03, FLT-04). Pure logic. All parts combine with AND.
-
 use crate::decision::Decision;
 use crate::session::Row;
 use crate::tags::{Label, Rating, tag_key};
 
-/// A set of conditions a row must all meet. The default has no conditions and shows every file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Filter {
-    /// Only files with this decision.
     pub decision: Option<Decision>,
-    /// Only files rated at least this much. 0 stars means any rating.
     pub min_rating: Rating,
-    /// Only files with this label. `Some(Label::None)` means unlabelled files only.
     pub label: Option<Label>,
-    /// Only files with this tag, compared ignoring case.
     pub tag: Option<String>,
 }
 
 impl Filter {
-    /// A filter that shows everything.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Requires this decision (`None` removes the condition).
     pub fn with_decision(mut self, decision: Option<Decision>) -> Self {
         self.decision = decision;
         self
     }
 
-    /// Requires at least this rating (0 stars removes the condition).
     pub fn with_min_rating(mut self, rating: Rating) -> Self {
         self.min_rating = rating;
         self
     }
 
-    /// Requires this label (`None` removes the condition; `Some(Label::None)` means unlabelled).
     pub fn with_label(mut self, label: Option<Label>) -> Self {
         self.label = label;
         self
     }
 
-    /// Requires this tag (`None` removes the condition).
     pub fn with_tag(mut self, tag: Option<String>) -> Self {
         self.tag = tag;
         self
     }
 
-    /// True if any condition is set, so the filter can hide files.
     pub fn is_active(&self) -> bool {
         *self != Self::default()
     }
 
-    /// True if `row` meets every condition.
     pub fn matches(&self, row: &Row) -> bool {
         self.decision.is_none_or(|wanted| row.decision == wanted)
             && row.rating >= self.min_rating

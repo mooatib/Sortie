@@ -1,6 +1,3 @@
-//! Small preview images for the thumbnail grid: generation, an on-disk cache, and grid math.
-//! Nothing here depends on a GUI toolkit; a `Thumbnail` is plain owned RGBA bytes.
-
 use std::io;
 use std::path::PathBuf;
 
@@ -13,43 +10,26 @@ pub mod grid;
 pub use disk_cache::ThumbnailDiskCache;
 pub use generate::{DEFAULT_MAX_SIDE, Thumbnail, generate};
 
-/// Errors raised while making a thumbnail.
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbnailError {
-    /// The file could not be read (missing, permission denied, or it vanished).
     #[error("cannot read {path}: {source}")]
     Io {
-        /// The file that could not be read.
         path: PathBuf,
-        /// The underlying I/O error.
         #[source]
         source: io::Error,
     },
-    /// The file's extension has no thumbnail decoder (RAW, video, other).
     #[error("no thumbnail for {path}")]
-    Unsupported {
-        /// The file with the unsupported extension.
-        path: PathBuf,
-    },
-    /// The file is too large to decode within the size limits.
+    Unsupported { path: PathBuf },
     #[error("{path} is too large to decode")]
-    TooLarge {
-        /// The file that exceeds the limits.
-        path: PathBuf,
-    },
-    /// The file has a supported extension but its content is not a valid image.
+    TooLarge { path: PathBuf },
     #[error("cannot decode {path}: {source}")]
     Decode {
-        /// The file that failed to decode.
         path: PathBuf,
-        /// The decoder's error.
         #[source]
         source: image::ImageError,
     },
 }
 
-/// Returns the thumbnail of `entry`: from `cache` when present, otherwise generated and
-/// stored. A failure to write the cache is ignored, because the thumbnail is still good.
 pub fn load(
     entry: &FileEntry,
     max_side: u32,
@@ -59,7 +39,6 @@ pub fn load(
         return Ok(hit);
     }
     let thumbnail = generate(&entry.path, max_side)?;
-    // The cache is only an optimisation, so a failed write must not fail the thumbnail.
     let _ = cache.put(entry, max_side, &thumbnail);
     Ok(thumbnail)
 }
@@ -73,7 +52,6 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
 
-    /// A noisy gradient JPEG, so it is not trivially compressible.
     fn sample_jpeg(width: u32, height: u32) -> Vec<u8> {
         let mut rgb = Vec::with_capacity((width * height * 3) as usize);
         for y in 0..height {
@@ -109,13 +87,10 @@ mod tests {
         let cache = ThumbnailDiskCache::new(dir.path().join("cache"));
         let first = load(&entry, 256, &cache).expect("load");
         assert!(cache.get(&entry, 256).is_some());
-        // With the source gone, only the cache can answer.
         std::fs::remove_file(&path).expect("remove");
         assert_eq!(load(&entry, 256, &cache).expect("cached"), first);
     }
 
-    /// Runs `load` for every entry on `threads` worker threads. Returns the time until the
-    /// first result, until the first `screenful` results, and until all are done.
     fn run_pool(
         entries: &[FileEntry],
         cache: &ThumbnailDiskCache,
@@ -153,8 +128,6 @@ mod tests {
         (first, screen, start.elapsed().as_secs_f64())
     }
 
-    /// Measurement for the 5,000-file target. Run with:
-    /// `cargo test -p sortie-core --release -- --ignored --nocapture thumbnails_for_5000`
     #[test]
     #[ignore = "measurement: takes a while and prints timings"]
     fn thumbnails_for_5000_files() {

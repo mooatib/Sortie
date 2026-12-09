@@ -1,6 +1,3 @@
-//! Right column: information about the selected file or files (INF-01, INF-03), with their
-//! rating, colour label and tags (TAG-02, TAG-03, TAG-04), and the tag input.
-
 use gpui::{ClickEvent, Context, Div, Entity, div, prelude::*, px, rgb};
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::{Common, Decision, Label, Metadata, Rating, Row, SelectionSummary};
@@ -9,9 +6,6 @@ use crate::file_list::label_dot;
 use crate::tag_input::TagInput;
 use crate::workspace::SortieWindow;
 
-/// Draws the info for the focused file (or the summary of several selected files), or a hint
-/// when nothing is selected. `info` is the focused file's metadata once it has been read; the
-/// photo fields show only when present.
 pub fn render(
     focused: Option<Row>,
     summary: SelectionSummary,
@@ -64,7 +58,6 @@ pub fn render(
             ))
             .children(photo_rows(info));
     }
-    // The tag input sits at the bottom. Its dropdown opens upwards over the details.
     panel.child(details).child(tag_input.clone())
 }
 
@@ -107,8 +100,6 @@ fn label_element(label: Common<Label>) -> Div {
     }
 }
 
-/// Chips for the tags every selected file has, then dimmer chips for tags only some have.
-/// The cross removes the tag from all selected files.
 fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div {
     let chips = div().flex().flex_row().flex_wrap().gap_1();
     if summary.common_tags.is_empty() && summary.partial_tags.is_empty() {
@@ -117,7 +108,6 @@ fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div 
     let common = summary.common_tags.iter().map(|name| (name, false));
     let partial = summary.partial_tags.iter().map(|name| (name, true));
     chips.children(common.chain(partial).map(|(name, some)| {
-        // The click handler outlives this call, so it owns its own copy of the name.
         let to_remove = name.clone();
         div()
             .id(format!("tag-{some}-{name}"))
@@ -147,7 +137,6 @@ fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div 
     }))
 }
 
-/// Rows for the EXIF fields that are present. A file with no EXIF shows none of them.
 fn photo_rows(info: Option<&Metadata>) -> Vec<Div> {
     let Some(meta) = info else {
         return Vec::new();

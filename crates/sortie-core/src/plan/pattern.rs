@@ -1,37 +1,26 @@
-//! The folder pattern, for example `{year}/{month}-{day} {tag}`.
-
 use std::path::PathBuf;
 
 use super::date::CivilDate;
 use crate::tags::TagSet;
 
-/// Why a pattern text was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PatternError {
-    /// A `{name}` that is not `year`, `month`, `day` or `tag`.
     #[error("unknown token {{{0}}} (use {{year}}, {{month}}, {{day}} or {{tag}})")]
     UnknownToken(String),
-    /// A `{` with no closing `}`, or a `}` with no opening `{`.
     #[error("unbalanced brace in the pattern")]
     UnbalancedBrace,
-    /// The pattern starts at a root or a drive instead of being relative.
     #[error("the pattern must be relative, not an absolute path")]
     Absolute,
-    /// A `..` folder, which would leave the target folder.
     #[error("the pattern must not contain a \"..\" folder")]
     ParentSegment,
 }
 
-/// What a pattern needs to know about one file.
 #[derive(Debug, Clone, Copy)]
 pub struct PatternInput<'a> {
-    /// The file's date, if known.
     pub date: Option<CivilDate>,
-    /// The file's tags. The first one in `TagSet` order is `{tag}`.
     pub tags: &'a TagSet,
 }
 
-/// One piece of a folder name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
     Literal(String),
@@ -41,14 +30,12 @@ enum Part {
     Tag,
 }
 
-/// A parsed folder pattern: a list of folder names, each a list of parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderPattern {
     segments: Vec<Vec<Part>>,
 }
 
 impl Default for FolderPattern {
-    /// `{year}/{month}-{day} {tag}`.
     fn default() -> Self {
         Self::parse(Self::DEFAULT_TEXT).unwrap_or(Self {
             segments: Vec::new(),
@@ -57,11 +44,8 @@ impl Default for FolderPattern {
 }
 
 impl FolderPattern {
-    /// The pattern used until the user changes it.
     pub const DEFAULT_TEXT: &'static str = "{year}/{month}-{day} {tag}";
 
-    /// Parses pattern text. `/` (and `\`) separate folders. An empty pattern is valid and puts
-    /// files straight into the base folder.
     pub fn parse(text: &str) -> Result<Self, PatternError> {
         if text.starts_with(['/', '\\']) || has_drive_prefix(text) {
             return Err(PatternError::Absolute);
@@ -79,8 +63,6 @@ impl FolderPattern {
         Ok(Self { segments })
     }
 
-    /// The relative folder for one file. Empty segments are dropped, so the result may be
-    /// empty. Values are made safe as folder names (see `sanitise`).
     pub fn render(&self, input: &PatternInput<'_>) -> PathBuf {
         let mut path = PathBuf::new();
         for segment in &self.segments {
@@ -112,13 +94,11 @@ impl FolderPattern {
     }
 }
 
-/// True for `C:` style prefixes, which are absolute on Windows.
 fn has_drive_prefix(text: &str) -> bool {
     let mut chars = text.chars();
     matches!((chars.next(), chars.next()), (Some(l), Some(':')) if l.is_ascii_alphabetic())
 }
 
-/// Splits one folder name into literals and tokens.
 fn parse_segment(raw: &str) -> Result<Vec<Part>, PatternError> {
     let mut parts = Vec::new();
     let mut literal = String::new();
@@ -163,9 +143,6 @@ fn parse_segment(raw: &str) -> Result<Vec<Part>, PatternError> {
     Ok(parts)
 }
 
-/// Makes text safe as one folder name on every platform: separators and `<>:"|?*` and control
-/// characters become `_`, and leading/trailing spaces and trailing dots are removed (Windows
-/// drops them silently). A result of nothing, `.` or `..` becomes empty, so the caller drops it.
 fn sanitise(text: &str) -> String {
     let replaced: String = text
         .chars()
@@ -288,7 +265,6 @@ mod tests {
     #[test]
     fn empty_segments_are_dropped() {
         assert_eq!(render("a//b/", None, &[]), Path::new("a").join("b"));
-        // A segment that renders to nothing disappears too.
         assert_eq!(render("a/{tag}/b", None, &["."]), Path::new("a").join("b"));
     }
 

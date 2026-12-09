@@ -1,5 +1,3 @@
-//! Previews of image files: decoding to pixels, and a cache of the results.
-
 pub mod cache;
 pub mod decode;
 pub mod raw;

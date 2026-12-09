@@ -1,5 +1,3 @@
-//! GPUI views for Sortie.
-
 mod actions;
 mod file_list;
 mod left_panel;
@@ -14,23 +12,17 @@ use gpui::{App, KeyBinding};
 pub use actions::*;
 pub use workspace::SortieWindow;
 
-/// Cmd-O on macOS, Ctrl-O elsewhere.
 #[cfg(target_os = "macos")]
 const OPEN_FOLDER_KEY: &str = "cmd-o";
-/// Cmd-O on macOS, Ctrl-O elsewhere.
 #[cfg(not(target_os = "macos"))]
 const OPEN_FOLDER_KEY: &str = "ctrl-o";
 
-/// A keystroke string with the platform's main modifier: `cmd-<key>` on macOS, `ctrl-<key>`
-/// elsewhere. `KeyBinding::new` does not understand `secondary-`, and needs a `&'static str`.
 #[cfg(target_os = "macos")]
 macro_rules! mod_key {
     ($key:literal) => {
         concat!("cmd-", $key)
     };
 }
-/// A keystroke string with the platform's main modifier: `cmd-<key>` on macOS, `ctrl-<key>`
-/// elsewhere.
 #[cfg(not(target_os = "macos"))]
 macro_rules! mod_key {
     ($key:literal) => {
@@ -38,15 +30,11 @@ macro_rules! mod_key {
     };
 }
 
-/// Context of the window's bindings. `!TagInput` keeps them from firing while the user types a
-/// tag: a digit or `p` typed there must be text (and the Process preview has no such shortcuts), not a rating or a Keep.
 const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel";
 
-/// Registers the window's key bindings. Call once at startup.
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
     cx.bind_keys([
-        // Opening a folder also works from the tag input.
         KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, Some("SortieWindow")),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
@@ -59,7 +47,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(mod_key!("a"), SelectAll, context),
         KeyBinding::new("g", ToggleGrid, context),
         KeyBinding::new("z", ZoomToActual, context),
-        // 0 is "no stars" now, as in Lightroom, so "fit to panel" moved to F.
         KeyBinding::new("f", FitToPanel, context),
         KeyBinding::new("=", ZoomIn, context),
         KeyBinding::new("-", ZoomOut, context),
@@ -81,13 +68,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
     ]);
-    // The Process preview closes with Escape while it has focus.
     cx.bind_keys([KeyBinding::new(
         "escape",
         CloseProcess,
         Some(process_panel::KEY_CONTEXT),
     )]);
-    // Editing keys of the tag input. They only apply while it has focus.
     let tag_context = Some(tag_input::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("enter", tag_input::Submit, tag_context),

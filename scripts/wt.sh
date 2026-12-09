@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Create a sibling git worktree for a parallel task.
-# usage: scripts/wt.sh <name> [base-ref]     (base-ref defaults to origin/main)
-#
-# The worktree is created NEXT TO the repo (../Sortie-<name>), not inside it,
-# so the relative GPUI path ../vendor/zed keeps resolving.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -30,8 +25,6 @@ if [ -e "$dir" ]; then
 fi
 
 git -C "$root" fetch origin
-# --no-track: the branch must not use origin/main as its upstream.
-# Push it later with `git push -u origin $branch`.
 git -C "$root" worktree add --no-track "$dir" -b "$branch" "$base"
 
 abs=$(cd "$dir" && pwd)

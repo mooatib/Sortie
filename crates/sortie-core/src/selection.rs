@@ -1,29 +1,17 @@
-//! Which rows are selected: a set, an anchor for Shift-ranges and a cursor (the focused row).
-//! Pure logic, so it is tested without a window.
-//!
-//! All numbers are indices into the session's rows (not positions in the filtered list), so
-//! they stay valid when a filter hides rows. A range is computed over the `visible` list the
-//! caller passes in, which is the list in display order.
-
 use std::collections::BTreeSet;
 
-/// The selection state of the file list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
     selected: BTreeSet<usize>,
-    /// Where a Shift-range starts. Stays put while the range is extended.
     anchor: Option<usize>,
-    /// The focused row: the one the viewer and the info panel show.
     cursor: Option<usize>,
 }
 
 impl Selection {
-    /// An empty selection.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Plain click: selects only `row`, and makes it the anchor and the cursor.
     pub fn click(&mut self, row: usize) {
         self.selected.clear();
         self.selected.insert(row);
@@ -31,7 +19,6 @@ impl Selection {
         self.cursor = Some(row);
     }
 
-    /// Ctrl/Cmd-click: toggles `row`, and makes it the anchor and the cursor.
     pub fn ctrl_click(&mut self, row: usize) {
         if !self.selected.remove(&row) {
             self.selected.insert(row);
@@ -40,9 +27,6 @@ impl Selection {
         self.cursor = Some(row);
     }
 
-    /// Shift-click: selects every row between the anchor and `row`, in display order, and
-    /// replaces the rest of the selection. The anchor stays; `row` becomes the cursor. With no
-    /// usable anchor it acts like a plain click. A `row` that is not visible is ignored.
     pub fn shift_click(&mut self, row: usize, visible: &[usize]) {
         let Some(to) = position_of(visible, row) else {
             return;
@@ -57,8 +41,6 @@ impl Selection {
         self.cursor = Some(row);
     }
 
-    /// Selects every visible row. Keeps the anchor and cursor if there are any, else uses the
-    /// first visible row for both.
     pub fn select_all(&mut self, visible: &[usize]) {
         self.selected = visible.iter().copied().collect();
         if self.anchor.is_none() || self.cursor.is_none() {
@@ -67,43 +49,34 @@ impl Selection {
         }
     }
 
-    /// Deselects everything.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// True if `row` is selected.
     pub fn is_selected(&self, row: usize) -> bool {
         self.selected.contains(&row)
     }
 
-    /// Number of selected rows.
     pub fn len(&self) -> usize {
         self.selected.len()
     }
 
-    /// True if no row is selected.
     pub fn is_empty(&self) -> bool {
         self.selected.is_empty()
     }
 
-    /// The focused row, if any.
     pub fn cursor(&self) -> Option<usize> {
         self.cursor
     }
 
-    /// The row a Shift-range starts from, if any.
     pub fn anchor(&self) -> Option<usize> {
         self.anchor
     }
 
-    /// The selected rows, ascending.
     pub fn rows(&self) -> Vec<usize> {
         self.selected.iter().copied().collect()
     }
 
-    /// The rows an action applies to: the selected rows, or just the cursor if nothing is
-    /// selected (Ctrl-click can deselect the last row and leave the cursor on it).
     pub fn targets(&self) -> Vec<usize> {
         if self.selected.is_empty() {
             self.cursor.into_iter().collect()
@@ -112,23 +85,17 @@ impl Selection {
         }
     }
 
-    /// Drops everything that is not in `visible`, after a filter or rescan changed the list.
-    /// If the cursor was dropped but rows remain selected, the anchor (if still selected) or
-    /// the first remaining row becomes the cursor. An empty selection has no anchor or cursor.
     pub fn retain_visible(&mut self, visible: &[usize]) {
         let shown: BTreeSet<usize> = visible.iter().copied().collect();
         self.selected.retain(|row| shown.contains(row));
         self.fix_up(|row| shown.contains(&row).then_some(row));
     }
 
-    /// Renumbers rows after the session's rows were reordered or replaced. `map` gives a row's
-    /// new index, or `None` if it is gone. Gone rows leave the selection.
     pub fn remap(&mut self, map: impl Fn(usize) -> Option<usize>) {
         self.selected = self.selected.iter().filter_map(|&row| map(row)).collect();
         self.fix_up(map);
     }
 
-    /// Maps the anchor and cursor, then repairs them so they never dangle.
     fn fix_up(&mut self, map: impl Fn(usize) -> Option<usize>) {
         self.anchor = self.anchor.and_then(&map);
         self.cursor = self.cursor.and_then(&map);
@@ -150,7 +117,6 @@ impl Selection {
     }
 }
 
-/// Where `row` sits in the display-ordered list.
 fn position_of(visible: &[usize], row: usize) -> Option<usize> {
     visible.iter().position(|&candidate| candidate == row)
 }
@@ -205,7 +171,6 @@ mod tests {
 
     #[test]
     fn shift_click_follows_display_order_not_index_order() {
-        // Sorted descending: row 9 is shown first.
         let v = vec![9, 7, 5, 3, 1];
         let mut s = Selection::new();
         s.click(7);
@@ -259,7 +224,7 @@ mod tests {
     fn retain_visible_drops_hidden_rows_and_repairs_cursor() {
         let mut s = Selection::new();
         s.click(1);
-        s.shift_click(4, &all(6)); // 1..=4, anchor 1, cursor 4
+        s.shift_click(4, &all(6));
         s.retain_visible(&[1, 2, 5]);
         assert_eq!(s.rows(), vec![1, 2]);
         assert_eq!(s.anchor(), Some(1));
@@ -274,7 +239,6 @@ mod tests {
         let mut s = Selection::new();
         s.click(0);
         s.ctrl_click(2);
-        // Reverse of 4 rows, and row 2 disappears from the new list.
         s.remap(|row| match row {
             0 => Some(3),
             1 => Some(2),

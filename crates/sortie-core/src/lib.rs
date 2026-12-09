@@ -1,5 +1,3 @@
-//! Product logic for Sortie. No UI code lives here.
-
 pub mod db;
 pub mod decision;
 pub mod error;

@@ -1,34 +1,23 @@
-//! Ordering rules for the file list (SRT-01). Pure functions, unit-tested.
-
 use std::cmp::Ordering;
 use std::iter::Peekable;
 
 use crate::file_entry::{FileEntry, FileKind};
 
-/// The column the list is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
-    /// File name, case-insensitive, numbers compared by value.
     Name,
-    /// Modification time. Files without a time sort first.
     Modified,
-    /// Size in bytes.
     Size,
-    /// File category, then extension.
     Type,
 }
 
-/// Direction of the sort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOrder {
-    /// Smallest or earliest first.
     Ascending,
-    /// Largest or latest first.
     Descending,
 }
 
 impl SortOrder {
-    /// The opposite direction.
     pub fn flipped(self) -> Self {
         match self {
             Self::Ascending => Self::Descending,
@@ -37,13 +26,10 @@ impl SortOrder {
     }
 }
 
-/// Sorts `entries` in place. The sort is stable, and ties fall back to the full path so the
-/// result is the same on every run.
 pub fn sort_entries(entries: &mut [FileEntry], key: SortKey, order: SortOrder) {
     sort_by_entry(entries, |entry| entry, key, order);
 }
 
-/// Sorts any items that carry a `FileEntry`, such as list rows, using the same rules.
 pub fn sort_by_entry<T>(
     items: &mut [T],
     entry_of: impl Fn(&T) -> &FileEntry,
@@ -57,7 +43,6 @@ pub fn sort_by_entry<T>(
             SortOrder::Ascending => primary,
             SortOrder::Descending => primary.reverse(),
         };
-        // Tie-break on the path, always ascending, so equal keys do not shuffle.
         ordered.then_with(|| a.path.cmp(&b.path))
     });
 }
@@ -82,8 +67,6 @@ fn kind_rank(kind: FileKind) -> u8 {
     }
 }
 
-/// Compares two names case-insensitively, treating runs of digits as numbers.
-/// So "IMG_2" sorts before "IMG_10".
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let mut left = a.chars().flat_map(char::to_lowercase).peekable();
     let mut right = b.chars().flat_map(char::to_lowercase).peekable();
@@ -95,7 +78,6 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
                 let left_digits = take_digits(&mut left);
                 let right_digits = take_digits(&mut right);
-                // Compare by value: strip leading zeros, then length, then digits.
                 let l = left_digits.trim_start_matches('0');
                 let r = right_digits.trim_start_matches('0');
                 match l.len().cmp(&r.len()).then_with(|| l.cmp(r)) {
@@ -115,7 +97,6 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Reads a run of ASCII digits from the iterator.
 fn take_digits<I: Iterator<Item = char>>(chars: &mut Peekable<I>) -> String {
     let mut digits = String::new();
     while let Some(c) = chars.peek().copied() {
@@ -228,7 +209,6 @@ mod tests {
         ];
         sort_entries(&mut v, SortKey::Size, SortOrder::Ascending);
         assert_eq!(names(&v), vec!["a.jpg", "m.jpg", "z.jpg"]);
-        // Same result when the input is already sorted: no shuffling between runs.
         sort_entries(&mut v, SortKey::Size, SortOrder::Ascending);
         assert_eq!(names(&v), vec!["a.jpg", "m.jpg", "z.jpg"]);
     }

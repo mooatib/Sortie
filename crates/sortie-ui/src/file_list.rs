@@ -1,6 +1,3 @@
-//! The virtualized file list: visible rows, selection, sort and filter state.
-//! The rows themselves live in the core `Session`; this view only decides what to show.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -21,86 +18,55 @@ use sortie_core::{
     SortOrder,
 };
 
-/// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
 const ROW_HEIGHT: f32 = 24.0;
 
-/// Width of the decision column in the list: the decision, stars, label dot and tag count.
 const DECISION_WIDTH: f32 = 190.0;
 
-/// Width of the modified-time column. Wide enough for "YYYY-MM-DD HH:MM UTC".
 const MODIFIED_WIDTH: f32 = 170.0;
 
-/// Width and height of one thumbnail tile, in logical pixels.
 const TILE_SIZE: f32 = 112.0;
 
-/// Space between tiles, and around the grid, in logical pixels.
 const TILE_GAP: f32 = 8.0;
 
-/// Memory budget for decoded thumbnails kept for drawing: 128 MB, about 500 full tiles.
 const THUMB_MEMORY_BUDGET: usize = 128 * 1024 * 1024;
 
-/// Most thumbnail jobs running at once. Bounds CPU use and the work wasted on tiles the
-/// user has already scrolled past.
 const MAX_THUMBS_IN_FLIGHT: usize = 6;
 
-/// How the file list is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    /// One detailed row per file.
     List,
-    /// Rows of thumbnail tiles.
     Grid,
 }
 
-/// Largest size of the on-disk thumbnail cache: 500 MB.
 const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
 
-/// A thumbnail ready to draw, with its size in bytes for the memory budget.
 type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
 
-/// Sent when the focused file (the selection's cursor) changes, so the viewer can show it.
 pub struct SelectionChanged;
 
-/// Shows the session's rows through the current filter, sort and selection.
 pub struct FileListView {
     session: Session,
     filter: Filter,
-    /// Indices into `session.rows()` of the rows that pass the filter, in display order.
     visible: Vec<usize>,
-    /// The selected rows, as indices into `session.rows()`, which stay stable across filter
-    /// changes. Its cursor is the focused file that the viewer and info panel show.
     selection: Selection,
     key: SortKey,
     order: SortOrder,
     scroll: UniformListScrollHandle,
     mode: ViewMode,
-    /// Scroll state of the grid. Separate from `scroll`, because each belongs to one list element.
     grid_scroll: UniformListScrollHandle,
-    /// Tiles per row, from the last measured width. Starts at a guess until the first paint.
     columns: usize,
-    /// Width available to the grid, in logical pixels, as last measured.
     grid_width: Option<f32>,
-    /// Where thumbnails are cached on disk. `None` turns the disk cache off.
     thumb_dir: Option<PathBuf>,
-    /// True once the disk cache has been pruned in this run.
     cache_pruned: bool,
-    /// Thumbnails ready to draw, least recently used evicted first.
     thumbs: PreviewCache<Arc<RenderImage>>,
-    /// Every path ever inserted into `thumbs` since the last reset, so they can be freed.
     thumb_keys: HashSet<PathBuf>,
-    /// Files whose thumbnail is being made right now.
     thumbs_in_flight: HashSet<PathBuf>,
-    /// Files that cannot have a thumbnail (RAW, corrupt, ...). They keep a placeholder tile.
     thumbs_failed: HashSet<PathBuf>,
-    /// Incremented when the session is replaced; results of older jobs are dropped.
     thumb_generation: u64,
-    /// Images the cache let go of. They are dropped on the GPU at the next render,
-    /// because that is where a `Window` is at hand.
     to_drop: Vec<Arc<RenderImage>>,
 }
 
 impl FileListView {
-    /// An empty list sorted by name, showing every file. Thumbnails are cached in `thumb_dir`.
     pub fn new(thumb_dir: Option<PathBuf>) -> Self {
         Self {
             session: Session::new(PathBuf::new(), Vec::new()),
@@ -125,12 +91,10 @@ impl FileListView {
         }
     }
 
-    /// The current view mode.
     pub fn view_mode(&self) -> ViewMode {
         self.mode
     }
 
-    /// Switches between the detailed list and the thumbnail grid, keeping the selection in view.
     pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
         self.mode = match self.mode {
             ViewMode::List => ViewMode::Grid,
@@ -142,27 +106,22 @@ impl FileListView {
         cx.notify();
     }
 
-    /// The current sort column and direction. A scan sorts its rows with it before they arrive.
     pub fn sort_state(&self) -> (SortKey, SortOrder) {
         (self.key, self.order)
     }
 
-    /// The session behind the list.
     pub fn session(&self) -> &Session {
         &self.session
     }
 
-    /// How many rows pass the current filter.
     pub fn visible_count(&self) -> usize {
         self.visible.len()
     }
 
-    /// The filter currently applied.
     pub fn filter(&self) -> &Filter {
         &self.filter
     }
 
-    /// Replaces the session after a scan. The session must already be sorted.
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
         self.prune_disk_cache(cx);
         let before = self.selected_path();
@@ -176,7 +135,6 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Trims the on-disk thumbnail cache to `DISK_CACHE_BUDGET`, once per run, off the UI thread.
     fn prune_disk_cache(&mut self, cx: &mut Context<Self>) {
         if self.cache_pruned {
             return;
@@ -186,13 +144,11 @@ impl FileListView {
             return;
         };
         cx.background_spawn(async move {
-            // Best effort: a missing directory or a failed removal is not worth reporting.
             let _ = ThumbnailDiskCache::new(dir).prune(DISK_CACHE_BUDGET);
         })
         .detach();
     }
 
-    /// Sorts by `key`. Choosing the current key again reverses the direction.
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
         let before = self.selected_path();
         self.order = if key == self.key {
@@ -201,9 +157,6 @@ impl FileListView {
             SortOrder::Ascending
         };
         self.key = key;
-        // Sorting moves the rows, so their indices change. Remember each file that matters to
-        // the selection by path, then look its new index up. The paths are cloned because the
-        // rows they borrow from are about to be reordered.
         let wanted: HashMap<PathBuf, usize> = self
             .selection
             .rows()
@@ -228,7 +181,6 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Shows only the rows that pass `filter`.
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
@@ -243,17 +195,12 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Sets the decision of every selected file. With a single file selected, moves the
-    /// selection to the next visible file afterwards (auto-advance). Returns true if any
-    /// decision changed.
     pub fn mark_selected(&mut self, decision: Decision, cx: &mut Context<Self>) -> bool {
         let targets = self.selection.targets();
         let before = self.selected_path();
         let position = self.selected_position();
         let changed = self.session.set_decision_many(&targets, decision) > 0;
         self.refresh_visible(position);
-        // If the row left the filter, refresh_visible has already selected the row that moved
-        // into its place. Advancing again would skip that row.
         if let [row] = targets[..]
             && self.visible.contains(&row)
             && let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len())
@@ -265,9 +212,6 @@ impl FileListView {
         changed
     }
 
-    /// Runs `edit` on the session with the rows an action applies to (the selection, or the
-    /// cursor row if nothing is selected). `edit` returns how many files it changed; that count
-    /// is returned. Redraws and keeps the selection valid afterwards.
     pub fn edit_selection(
         &mut self,
         cx: &mut Context<Self>,
@@ -288,12 +232,10 @@ impl FileListView {
         changed
     }
 
-    /// What the selected files have in common, for the info panel.
     pub fn selection_summary(&self) -> SelectionSummary {
         self.session.summarize(&self.selection.targets())
     }
 
-    /// Selects every visible file.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         let before = self.selected_path();
         self.selection.select_all(&self.visible);
@@ -301,8 +243,6 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Handles a mouse click on the file at `position`: plain click selects it, Ctrl/Cmd-click
-    /// toggles it, Shift-click selects the range from the anchor.
     fn click_position(&mut self, position: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         let Some(&row) = self.visible.get(position) else {
             return;
@@ -319,7 +259,6 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Moves the selection down one row, scrolling it into view.
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
         let next = match self.selected_position() {
             Some(pos) if pos + 1 < self.visible.len() => pos + 1,
@@ -329,7 +268,6 @@ impl FileListView {
         self.select_position(next, cx);
     }
 
-    /// Moves the selection up one row, scrolling it into view.
     pub fn select_previous(&mut self, cx: &mut Context<Self>) {
         let previous = self
             .selected_position()
@@ -337,42 +275,34 @@ impl FileListView {
         self.select_position(previous, cx);
     }
 
-    /// Moves the selection one row down. In the grid that is one grid row (`columns` files).
     pub fn select_down(&mut self, cx: &mut Context<Self>) {
         self.select_vertical(true, cx);
     }
 
-    /// Moves the selection one row up. In the grid that is one grid row (`columns` files).
     pub fn select_up(&mut self, cx: &mut Context<Self>) {
         self.select_vertical(false, cx);
     }
 
-    /// Extends the selection one row down (Shift+Down).
     pub fn extend_down(&mut self, cx: &mut Context<Self>) {
         let target = self.vertical_target(true);
         self.extend_to_position(target, cx);
     }
 
-    /// Extends the selection one row up (Shift+Up).
     pub fn extend_up(&mut self, cx: &mut Context<Self>) {
         let target = self.vertical_target(false);
         self.extend_to_position(target, cx);
     }
 
-    /// Extends the selection one file forward (Shift+Right).
     pub fn extend_next(&mut self, cx: &mut Context<Self>) {
         let target = self.selected_position().map(|pos| pos + 1);
         self.extend_to_position(target, cx);
     }
 
-    /// Extends the selection one file back (Shift+Left).
     pub fn extend_previous(&mut self, cx: &mut Context<Self>) {
         let target = self.selected_position().map(|pos| pos.saturating_sub(1));
         self.extend_to_position(target, cx);
     }
 
-    /// Selects the range from the anchor to the file at `target`, if there is one. With nothing
-    /// focused yet it selects the first file.
     fn extend_to_position(&mut self, target: Option<usize>, cx: &mut Context<Self>) {
         let target = target
             .unwrap_or(0)
@@ -394,8 +324,6 @@ impl FileListView {
         }
     }
 
-    /// The position one list row (or one grid row) up or down from the focused file.
-    /// `None` if no file is focused.
     fn vertical_target(&self, down: bool) -> Option<usize> {
         let position = self.selected_position()?;
         Some(match self.mode {
@@ -410,32 +338,25 @@ impl FileListView {
         })
     }
 
-    /// Takes the queued decision changes out of the session, for saving.
     pub fn take_pending(&mut self) -> Vec<sortie_core::Change> {
         self.session.take_pending()
     }
 
-    /// Puts changes back after a failed save.
     pub fn restore_pending(&mut self, changes: Vec<sortie_core::Change>) {
         self.session.restore_pending(changes);
     }
 
-    /// The focused row (the selection's cursor), if any.
     pub fn selected(&self) -> Option<&Row> {
         self.selection
             .cursor()
             .and_then(|ix| self.session.rows().get(ix))
     }
 
-    /// Position of the focused row within the visible rows.
     fn selected_position(&self) -> Option<usize> {
         let row = self.selection.cursor()?;
         self.visible.iter().position(|&visible| visible == row)
     }
 
-    /// Recomputes the visible rows and drops selected rows that are now hidden. If nothing
-    /// is left selected, selects the row at `prefer_position` (clamped), so the selection stays
-    /// near where it was.
     fn refresh_visible(&mut self, prefer_position: Option<usize>) {
         self.visible = self.session.visible(&self.filter);
         self.selection.retain_visible(&self.visible);
@@ -457,8 +378,6 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Selects the visible row at `position` and scrolls it into view. Emits nothing:
-    /// the caller emits once, after all its changes.
     fn move_selection_to(&mut self, position: usize) {
         let Some(&row) = self.visible.get(position) else {
             return;
@@ -467,8 +386,6 @@ impl FileListView {
         self.scroll_to_position(position);
     }
 
-    /// Scrolls the list that is on screen so the file at `position` is visible. In the grid
-    /// the scrolled item is a whole row of tiles.
     fn scroll_to_position(&self, position: usize) {
         match self.mode {
             ViewMode::List => self
@@ -481,25 +398,18 @@ impl FileListView {
         }
     }
 
-    /// Forgets all thumbnails after the session changed. Jobs still running are ignored
-    /// when they finish, because their generation is old.
     fn reset_thumbnails(&mut self) {
         self.thumb_generation += 1;
         self.thumbs_in_flight.clear();
         self.thumbs_failed.clear();
-        // `PreviewCache` cannot list its values, so the images are fetched by the keys we
-        // remembered. Keys the cache has already evicted simply return `None`.
         for path in std::mem::take(&mut self.thumb_keys) {
             if let Some(image) = self.thumbs.get(&path) {
-                // Cloning an `Arc` copies a pointer, not the pixels.
                 self.to_drop.push(image.clone());
             }
         }
         self.thumbs = PreviewCache::new(THUMB_MEMORY_BUDGET);
     }
 
-    /// Starts a background job for the thumbnail of `entry`, unless it is cached, running,
-    /// known to fail, or the in-flight limit is reached (a later render asks again).
     fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
         if self.thumbs.contains(&entry.path)
             || self.thumbs_in_flight.contains(&entry.path)
@@ -514,8 +424,6 @@ impl FileListView {
         }
         self.thumbs_in_flight.insert(entry.path.clone());
         let generation = self.thumb_generation;
-        // The job needs owned data: it outlives this call and runs on another thread.
-        // Cloning one `FileEntry` and one small `PathBuf` per job is cheap.
         let entry = entry.clone();
         let disk = self.thumb_dir.clone().map(ThumbnailDiskCache::new);
         cx.spawn(async move |this, cx| {
@@ -530,7 +438,6 @@ impl FileListView {
         .detach();
     }
 
-    /// Stores a finished thumbnail, unless the session has changed since the job started.
     fn finish_thumbnail(
         &mut self,
         generation: u64,
@@ -552,11 +459,9 @@ impl FileListView {
                 self.thumbs_failed.insert(path);
             }
         }
-        // Redraw: shows the tile, and lets the next render ask for more tiles.
         cx.notify();
     }
 
-    /// Records the width available to the grid. A change can change the column count.
     fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let columns = grid::columns(width - 2.0 * TILE_GAP, TILE_SIZE, TILE_GAP);
         if self.grid_width != Some(width) || self.columns != columns {
@@ -566,25 +471,20 @@ impl FileListView {
         }
     }
 
-    /// The path of the selected file, if any.
     pub fn selected_path(&self) -> Option<PathBuf> {
         self.selected().map(|row| row.entry.path.clone())
     }
 
-    /// Emits `SelectionChanged` if the selected file is no longer `before`.
     fn notify_selection(&self, before: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.selected_path() != before {
             cx.emit(SelectionChanged);
         }
     }
 
-    /// The selected file, if any.
     pub fn selected_entry(&self) -> Option<FileEntry> {
         self.selected().map(|row| row.entry.clone())
     }
 
-    /// The files up to `radius` steps before and after the selection, in display order.
-    /// The viewer prefetches these.
     pub fn neighbour_entries(&self, radius: usize) -> Vec<FileEntry> {
         let Some(position) = self.selected_position() else {
             return Vec::new();
@@ -597,7 +497,6 @@ impl FileListView {
             .collect()
     }
 
-    /// Builds the rows for the visible range only.
     fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let rows = self.session.rows();
         range
@@ -657,8 +556,6 @@ impl FileListView {
             .collect()
     }
 
-    /// Builds the grid rows in `range`. Each row holds up to `columns` tiles. Tiles on screen
-    /// ask for their thumbnail here.
     fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let columns = self.columns;
         range
@@ -689,7 +586,6 @@ impl FileListView {
             .collect()
     }
 
-    /// How the row at index `row` is highlighted.
     fn select_state(&self, row: usize) -> SelectState {
         SelectState {
             selected: self.selection.is_selected(row),
@@ -697,8 +593,6 @@ impl FileListView {
         }
     }
 
-    /// One tile: the thumbnail (or a placeholder with the file name), a decision badge, and
-    /// badges for rating, colour label and tag count.
     fn tile(
         &self,
         position: usize,
@@ -786,7 +680,6 @@ impl FileListView {
             )
     }
 
-    /// One header cell. Clicking it sorts by that column.
     fn header_cell(
         &self,
         label: &'static str,
@@ -819,15 +712,12 @@ impl FileListView {
 
 impl EventEmitter<SelectionChanged> for FileListView {}
 
-/// How a row is highlighted: part of the selection, and/or the focused file.
 #[derive(Debug, Clone, Copy)]
 struct SelectState {
     selected: bool,
     cursor: bool,
 }
 
-/// What a list row or grid tile shows besides the file name. A small `Copy` snapshot, so the
-/// tile code does not have to hold on to the row (and its tag names).
 #[derive(Debug, Clone, Copy)]
 struct RowBadges {
     decision: Decision,
@@ -862,14 +752,12 @@ impl RowBadges {
         }
     }
 
-    /// Filled stars, or nothing for an unrated file.
     fn rating_text(self) -> Div {
         div()
             .text_color(rgb(0xe0b030))
             .child("★".repeat(usize::from(self.rating.stars())))
     }
 
-    /// "#3" for a file with three tags, or nothing.
     fn tags_text(self) -> Div {
         let text = if self.tag_count == 0 {
             String::new()
@@ -880,7 +768,6 @@ impl RowBadges {
     }
 }
 
-/// The colour of a label as `0xRRGGBB`.
 fn label_color(label: Label) -> Option<u32> {
     match label {
         Label::None => None,
@@ -892,7 +779,6 @@ fn label_color(label: Label) -> Option<u32> {
     }
 }
 
-/// A small coloured square for a label, or an empty spacer of the same size for no label.
 pub fn label_dot(label: Label) -> Div {
     let dot = div().size(px(10.)).flex_none();
     match label_color(label) {
@@ -903,8 +789,6 @@ pub fn label_dot(label: Label) -> Div {
 
 impl Render for FileListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Free the GPU copies of thumbnails the cache has let go of. A failure means the
-        // image was already gone, which is fine.
         for image in self.to_drop.drain(..) {
             let _ = window.drop_image(image);
         }
@@ -961,7 +845,6 @@ impl Render for FileListView {
             }
             ViewMode::Grid => {
                 let entity = cx.entity();
-                // An invisible canvas that reports the grid's width each time it is painted.
                 let measure = canvas(
                     move |bounds, _window, cx| {
                         let width: f32 = bounds.size.width.into();
@@ -996,8 +879,6 @@ impl Render for FileListView {
     }
 }
 
-/// Makes the thumbnail of `entry` (from the disk cache when possible) and converts it for
-/// GPUI. Runs on a background thread. Returns the image and its size in bytes.
 fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> ThumbResult {
     let thumb = match disk {
         Some(cache) => thumbnail::load(entry, DEFAULT_MAX_SIDE, cache),
@@ -1006,7 +887,6 @@ fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> Thumb
     .map_err(|error| eprintln!("thumbnail failed: {error}"))?;
     let bytes = thumb.rgba.len();
     let mut rgba = thumb.rgba;
-    // GPUI draws BGRA, so the red and blue channels of every pixel are swapped.
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

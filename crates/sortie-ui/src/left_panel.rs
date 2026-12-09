@@ -1,18 +1,13 @@
-//! Left column: folder picker, subfolder toggle, decision filter, counters and messages.
-
 use gpui::{ClickEvent, Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
 use sortie_core::format::format_size;
 use sortie_core::{Decision, Filter, Label, Rating};
 
 use crate::workspace::SortieWindow;
 
-/// Draws the left column from the window state.
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoElement {
     let list = view.list().read(cx);
     let counters = list.session().counters();
     let total_size: u64 = list.session().rows().iter().map(|r| r.entry.size).sum();
-    // Cloned because `filter_section` needs `cx` mutably (for click listeners) while `list`
-    // still borrows `cx` immutably; an owned copy ends that borrow.
     let filter = list.filter().clone();
     let tags = list.session().tags_in_use();
     let shown = list.visible_count();
@@ -97,16 +92,12 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         })
 }
 
-/// Picks the singular or plural noun for `count`.
 fn plural<'a>(count: usize, singular: &'a str, many: &'a str) -> &'a str {
     if count == 1 { singular } else { many }
 }
 
-/// Most tags the picker lists, so a folder with hundreds of tags does not overflow the panel.
 const MAX_TAG_CHOICES: usize = 8;
 
-/// The whole filter section: one row of buttons per filter part, plus a clear button and the
-/// "N of M" count while a filter is active. Each button changes one part and keeps the rest.
 fn filter_section(
     filter: &Filter,
     tags: &[String],
@@ -116,7 +107,6 @@ fn filter_section(
 ) -> Div {
     let mut section = div().flex().flex_col().gap_1().child(heading("Filter"));
 
-    // Decision.
     let mut decisions = row_box().child(choice(
         ("filter-decision", 0),
         "All",
@@ -142,7 +132,6 @@ fn filter_section(
     }
     section = section.child(decisions);
 
-    // Minimum rating.
     let mut ratings = row_box().child(small_label("Rating"));
     for stars in 0..=Rating::MAX {
         let rating = Rating::new(stars).unwrap_or_default();
@@ -161,7 +150,6 @@ fn filter_section(
     }
     section = section.child(ratings);
 
-    // Colour label: Any, None (unlabelled only), then the colours.
     let mut labels = row_box().child(small_label("Label")).child(choice(
         ("filter-label", 0),
         "Any",
@@ -176,7 +164,6 @@ fn filter_section(
         let text = if label == Label::None {
             "None"
         } else {
-            // Short names keep six buttons on one line. `chars().next()` is safe for any name.
             label
                 .name()
                 .get(..label.name().chars().next().map_or(0, char::len_utf8))
@@ -192,7 +179,6 @@ fn filter_section(
     }
     section = section.child(labels);
 
-    // Tags: Any, then the most used ones. The active tag is always listed.
     let mut tag_row = row_box().child(small_label("Tag")).child(choice(
         ("filter-tag", 0),
         "Any",
@@ -207,14 +193,12 @@ fn filter_section(
             .is_some_and(|key| sortie_core::tags::tag_key(name) == key)
     };
     let mut listed: Vec<String> = tags.iter().take(MAX_TAG_CHOICES).cloned().collect();
-    // The active tag is always shown, even if this folder has no file with it.
     if let Some(active) = filter.tag.as_deref()
         && !listed.iter().any(|name| is_active_name(name))
     {
         listed.push(active.to_string());
     }
     for name in listed {
-        // Key the element on the tag, not its position, so ids stay put when counts reorder.
         let id = tag_element_id(&name);
         let active = is_active_name(&name);
         tag_row = tag_row.child(
@@ -250,16 +234,13 @@ fn filter_section(
     section
 }
 
-/// A stable numeric id for a tag's button (hash of its case-insensitive key).
 fn tag_element_id(name: &str) -> usize {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     sortie_core::tags::tag_key(name).hash(&mut hasher);
-    // Truncating on 32-bit targets is fine: it is only an element id.
     hasher.finish() as usize
 }
 
-/// A wrapping row of small controls.
 fn row_box() -> Div {
     div().flex().flex_wrap().items_center().gap_1()
 }
@@ -272,8 +253,6 @@ fn small_label(text: &'static str) -> Div {
     div().text_xs().text_color(rgb(0x999999)).child(text)
 }
 
-/// One small button that replaces the window's filter with `next` when clicked. `next` is owned
-/// by the click closure (`move`), because the closure outlives this function call.
 fn choice(
     id: (&'static str, usize),
     text: impl Into<String>,
@@ -296,7 +275,6 @@ fn checkbox_label(checked: bool) -> String {
     format!("[{mark}] Include subfolders")
 }
 
-/// A plain clickable box. No component library: see CLAUDE.md.
 fn button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
