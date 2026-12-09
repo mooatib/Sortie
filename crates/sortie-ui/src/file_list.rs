@@ -1,24 +1,31 @@
 //! The virtualized file list: visible rows, selection, sort and filter state.
 //! The rows themselves live in the core `Session`; this view only decides what to show.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Div, EventEmitter, ObjectFit, RenderImage, ScrollStrategy, Stateful, StyledImage,
-    UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rgb, uniform_list,
+    ClickEvent, Context, Div, EventEmitter, Modifiers, ObjectFit, RenderImage, ScrollStrategy,
+    Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rgb,
+    uniform_list,
 };
 use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::preview::{PreviewCache, neighbours};
 use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
 use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
-use sortie_core::{Decision, FileEntry, Filter, Row, Session, SortKey, SortOrder};
+use sortie_core::{
+    Decision, FileEntry, Filter, Label, Rating, Row, Selection, SelectionSummary, Session, SortKey,
+    SortOrder,
+};
 
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
 const ROW_HEIGHT: f32 = 24.0;
+
+/// Width of the decision column in the list: the decision, stars, label dot and tag count.
+const DECISION_WIDTH: f32 = 190.0;
 
 /// Width of the modified-time column. Wide enough for "YYYY-MM-DD HH:MM UTC".
 const MODIFIED_WIDTH: f32 = 170.0;
@@ -51,7 +58,7 @@ const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
 /// A thumbnail ready to draw, with its size in bytes for the memory budget.
 type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
 
-/// Sent when the selected file changes, so the viewer can show it.
+/// Sent when the focused file (the selection's cursor) changes, so the viewer can show it.
 pub struct SelectionChanged;
 
 /// Shows the session's rows through the current filter, sort and selection.
@@ -60,8 +67,9 @@ pub struct FileListView {
     filter: Filter,
     /// Indices into `session.rows()` of the rows that pass the filter, in display order.
     visible: Vec<usize>,
-    /// The selected row, as an index into `session.rows()`. Stays stable across filter changes.
-    selected_row: Option<usize>,
+    /// The selected rows, as indices into `session.rows()`, which stay stable across filter
+    /// changes. Its cursor is the focused file that the viewer and info panel show.
+    selection: Selection,
     key: SortKey,
     order: SortOrder,
     scroll: UniformListScrollHandle,
@@ -98,7 +106,7 @@ impl FileListView {
             session: Session::new(PathBuf::new(), Vec::new()),
             filter: Filter::All,
             visible: Vec::new(),
-            selected_row: None,
+            selection: Selection::new(),
             key: SortKey::Name,
             order: SortOrder::Ascending,
             scroll: UniformListScrollHandle::new(),
@@ -154,7 +162,7 @@ impl FileListView {
         self.prune_disk_cache(cx);
         let before = self.selected_path();
         self.session = session;
-        self.selected_row = None;
+        self.selection.clear();
         self.reset_thumbnails();
         self.refresh_visible(Some(0));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -188,15 +196,27 @@ impl FileListView {
             SortOrder::Ascending
         };
         self.key = key;
-        // Remember the selected file by path: its row index changes when the rows move.
-        let selected_path = self.selected().map(|row| row.entry.path.clone());
+        // Sorting moves the rows, so their indices change. Remember each file that matters to
+        // the selection by path, then look its new index up. The paths are cloned because the
+        // rows they borrow from are about to be reordered.
+        let wanted: HashMap<PathBuf, usize> = self
+            .selection
+            .rows()
+            .into_iter()
+            .chain(self.selection.anchor())
+            .chain(self.selection.cursor())
+            .filter_map(|ix| Some((self.session.rows().get(ix)?.entry.path.clone(), ix)))
+            .collect();
         self.session.sort(self.key, self.order);
-        self.selected_row = selected_path.and_then(|path| {
-            self.session
-                .rows()
-                .iter()
-                .position(|row| row.entry.path == path)
-        });
+        let mut moved: HashMap<usize, usize> = HashMap::new();
+        if !wanted.is_empty() {
+            for (new_ix, row) in self.session.rows().iter().enumerate() {
+                if let Some(&old_ix) = wanted.get(&row.entry.path) {
+                    moved.insert(old_ix, new_ix);
+                }
+            }
+        }
+        self.selection.remap(|old| moved.get(&old).copied());
         let position = self.selected_position();
         self.refresh_visible(position);
         self.notify_selection(before, cx);
@@ -215,19 +235,19 @@ impl FileListView {
         cx.notify();
     }
 
-    /// Sets the decision of the selected file, then moves the selection to the next visible
-    /// file (auto-advance). Returns true if the decision changed.
+    /// Sets the decision of every selected file. With a single file selected, moves the
+    /// selection to the next visible file afterwards (auto-advance). Returns true if any
+    /// decision changed.
     pub fn mark_selected(&mut self, decision: Decision, cx: &mut Context<Self>) -> bool {
-        let Some(row) = self.selected_row else {
-            return false;
-        };
+        let targets = self.selection.targets();
         let before = self.selected_path();
         let position = self.selected_position();
-        let changed = self.session.set_decision(row, decision);
+        let changed = self.session.set_decision_many(&targets, decision) > 0;
+        self.refresh_visible(position);
         // If the row left the filter, refresh_visible has already selected the row that moved
         // into its place. Advancing again would skip that row.
-        self.refresh_visible(position);
-        if self.visible.contains(&row)
+        if let [row] = targets[..]
+            && self.visible.contains(&row)
             && let Some(pos) = position.filter(|pos| pos + 1 < self.visible.len())
         {
             self.move_selection_to(pos + 1);
@@ -235,6 +255,58 @@ impl FileListView {
         self.notify_selection(before, cx);
         cx.notify();
         changed
+    }
+
+    /// Runs `edit` on the session with the rows an action applies to (the selection, or the
+    /// cursor row if nothing is selected). `edit` returns how many files it changed; that count
+    /// is returned. Redraws and keeps the selection valid afterwards.
+    pub fn edit_selection(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Session, &[usize]) -> usize,
+    ) -> usize {
+        let targets = self.selection.targets();
+        if targets.is_empty() {
+            return 0;
+        }
+        let before = self.selected_path();
+        let position = self.selected_position();
+        let changed = edit(&mut self.session, &targets);
+        if changed > 0 {
+            self.refresh_visible(position);
+            self.notify_selection(before, cx);
+            cx.notify();
+        }
+        changed
+    }
+
+    /// What the selected files have in common, for the info panel.
+    pub fn selection_summary(&self) -> SelectionSummary {
+        self.session.summarize(&self.selection.targets())
+    }
+
+    /// Selects every visible file.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection.select_all(&self.visible);
+        cx.notify();
+    }
+
+    /// Handles a mouse click on the file at `position`: plain click selects it, Ctrl/Cmd-click
+    /// toggles it, Shift-click selects the range from the anchor.
+    fn click_position(&mut self, position: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(&row) = self.visible.get(position) else {
+            return;
+        };
+        let before = self.selected_path();
+        if modifiers.shift {
+            self.selection.shift_click(row, &self.visible);
+        } else if modifiers.secondary(cx) {
+            self.selection.ctrl_click(row);
+        } else {
+            self.selection.click(row);
+        }
+        self.notify_selection(before, cx);
+        cx.notify();
     }
 
     /// Moves the selection down one row, scrolling it into view.
@@ -265,12 +337,58 @@ impl FileListView {
         self.select_vertical(false, cx);
     }
 
-    fn select_vertical(&mut self, down: bool, cx: &mut Context<Self>) {
-        let Some(position) = self.selected_position() else {
-            self.select_position(0, cx);
+    /// Extends the selection one row down (Shift+Down).
+    pub fn extend_down(&mut self, cx: &mut Context<Self>) {
+        let target = self.vertical_target(true);
+        self.extend_to_position(target, cx);
+    }
+
+    /// Extends the selection one row up (Shift+Up).
+    pub fn extend_up(&mut self, cx: &mut Context<Self>) {
+        let target = self.vertical_target(false);
+        self.extend_to_position(target, cx);
+    }
+
+    /// Extends the selection one file forward (Shift+Right).
+    pub fn extend_next(&mut self, cx: &mut Context<Self>) {
+        let target = self.selected_position().map(|pos| pos + 1);
+        self.extend_to_position(target, cx);
+    }
+
+    /// Extends the selection one file back (Shift+Left).
+    pub fn extend_previous(&mut self, cx: &mut Context<Self>) {
+        let target = self.selected_position().map(|pos| pos.saturating_sub(1));
+        self.extend_to_position(target, cx);
+    }
+
+    /// Selects the range from the anchor to the file at `target`, if there is one. With nothing
+    /// focused yet it selects the first file.
+    fn extend_to_position(&mut self, target: Option<usize>, cx: &mut Context<Self>) {
+        let target = target
+            .unwrap_or(0)
+            .min(self.visible.len().saturating_sub(1));
+        let Some(&row) = self.visible.get(target) else {
             return;
         };
-        let target = match self.mode {
+        let before = self.selected_path();
+        self.selection.shift_click(row, &self.visible);
+        self.scroll_to_position(target);
+        self.notify_selection(before, cx);
+        cx.notify();
+    }
+
+    fn select_vertical(&mut self, down: bool, cx: &mut Context<Self>) {
+        match self.vertical_target(down) {
+            Some(target) => self.select_position(target, cx),
+            None => self.select_position(0, cx),
+        }
+    }
+
+    /// The position one list row (or one grid row) up or down from the focused file.
+    /// `None` if no file is focused.
+    fn vertical_target(&self, down: bool) -> Option<usize> {
+        let position = self.selected_position()?;
+        Some(match self.mode {
             ViewMode::List => {
                 if down {
                     (position + 1).min(self.visible.len().saturating_sub(1))
@@ -279,8 +397,7 @@ impl FileListView {
                 }
             }
             ViewMode::Grid => grid::step_vertical(position, self.columns, self.visible.len(), down),
-        };
-        self.select_position(target, cx);
+        })
     }
 
     /// Takes the queued decision changes out of the session, for saving.
@@ -293,31 +410,33 @@ impl FileListView {
         self.session.restore_pending(changes);
     }
 
-    /// The selected row, if any.
+    /// The focused row (the selection's cursor), if any.
     pub fn selected(&self) -> Option<&Row> {
-        self.selected_row.and_then(|ix| self.session.rows().get(ix))
+        self.selection
+            .cursor()
+            .and_then(|ix| self.session.rows().get(ix))
     }
 
-    /// Position of the selected row within the visible rows.
+    /// Position of the focused row within the visible rows.
     fn selected_position(&self) -> Option<usize> {
-        let row = self.selected_row?;
+        let row = self.selection.cursor()?;
         self.visible.iter().position(|&visible| visible == row)
     }
 
-    /// Recomputes the visible rows. If the selected row is hidden, selects the row at
-    /// `prefer_position` (clamped), so the selection stays near where it was.
+    /// Recomputes the visible rows and drops selected rows that are now hidden. If nothing
+    /// is left selected, selects the row at `prefer_position` (clamped), so the selection stays
+    /// near where it was.
     fn refresh_visible(&mut self, prefer_position: Option<usize>) {
         self.visible = self.session.visible(self.filter);
-        let still_visible = self
-            .selected_row
-            .is_some_and(|row| self.visible.contains(&row));
-        if !still_visible {
-            self.selected_row = prefer_position
-                .and_then(|pos| {
-                    self.visible
-                        .get(pos.min(self.visible.len().saturating_sub(1)))
-                })
-                .copied();
+        self.selection.retain_visible(&self.visible);
+        if self.selection.cursor().is_none() {
+            let preferred = prefer_position.and_then(|pos| {
+                self.visible
+                    .get(pos.min(self.visible.len().saturating_sub(1)))
+            });
+            if let Some(&row) = preferred {
+                self.selection.click(row);
+            }
         }
     }
 
@@ -334,7 +453,7 @@ impl FileListView {
         let Some(&row) = self.visible.get(position) else {
             return;
         };
-        self.selected_row = Some(row);
+        self.selection.click(row);
         self.scroll_to_position(position);
     }
 
@@ -470,13 +589,13 @@ impl FileListView {
 
     /// Builds the rows for the visible range only.
     fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let selected = self.selected_position();
         let rows = self.session.rows();
         range
             .filter_map(|position| {
-                let row = rows.get(*self.visible.get(position)?)?;
-                let is_selected = selected == Some(position);
-                let (decision_label, decision_color) = decision_style(row.decision);
+                let row_ix = *self.visible.get(position)?;
+                let row = rows.get(row_ix)?;
+                let state = self.select_state(row_ix);
+                let badges = RowBadges::of(row);
                 let item = div()
                     .id(position)
                     .flex()
@@ -487,10 +606,11 @@ impl FileListView {
                     .px_2()
                     .text_sm()
                     .cursor_pointer()
-                    .when(is_selected, |item| item.bg(rgb(0x2d4f7c)))
+                    .when(state.selected, |item| item.bg(rgb(0x2d4f7c)))
+                    .when(state.cursor, |item| item.bg(rgb(0x3a6199)))
                     .hover(|item| item.bg(rgb(0x2a2a2a)))
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.select_position(position, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                        this.click_position(position, event.modifiers(), cx);
                     }))
                     .child(
                         div()
@@ -502,9 +622,20 @@ impl FileListView {
                     .child(div().w(px(70.)).child(row.entry.kind.label()))
                     .child(
                         div()
-                            .w(px(70.))
-                            .text_color(rgb(decision_color))
-                            .child(decision_label),
+                            .w(px(DECISION_WIDTH))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(50.))
+                                    .text_color(rgb(badges.decision_color()))
+                                    .child(badges.decision_label()),
+                            )
+                            .child(badges.rating_text())
+                            .child(label_dot(badges.label))
+                            .child(badges.tags_text()),
                     )
                     .child(
                         div()
@@ -519,7 +650,6 @@ impl FileListView {
     /// Builds the grid rows in `range`. Each row holds up to `columns` tiles. Tiles on screen
     /// ask for their thumbnail here.
     fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
-        let selected = self.selected_position();
         let columns = self.columns;
         range
             .map(|grid_row| {
@@ -538,27 +668,36 @@ impl FileListView {
                         continue;
                     };
                     let entry = entry_row.entry.clone();
-                    let decision = entry_row.decision;
+                    let badges = RowBadges::of(entry_row);
+                    let state = self.select_state(index);
                     self.request_thumbnail(&entry, cx);
                     let image = self.thumbs.get(&entry.path).cloned();
-                    row = row.child(self.tile(position, &entry, decision, image, selected, cx));
+                    row = row.child(self.tile(position, &entry, badges, image, state, cx));
                 }
                 row
             })
             .collect()
     }
 
-    /// One tile: the thumbnail (or a placeholder with the file name) and a decision badge.
+    /// How the row at index `row` is highlighted.
+    fn select_state(&self, row: usize) -> SelectState {
+        SelectState {
+            selected: self.selection.is_selected(row),
+            cursor: self.selection.cursor() == Some(row),
+        }
+    }
+
+    /// One tile: the thumbnail (or a placeholder with the file name), a decision badge, and
+    /// badges for rating, colour label and tag count.
     fn tile(
         &self,
         position: usize,
         entry: &FileEntry,
-        decision: Decision,
+        badges: RowBadges,
         image: Option<Arc<RenderImage>>,
-        selected: Option<usize>,
+        state: SelectState,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (label, color) = decision_style(decision);
         let body = match image {
             Some(image) => img(image)
                 .size_full()
@@ -589,16 +728,41 @@ impl FileListView {
             .overflow_hidden()
             .bg(rgb(0x161616))
             .border_2()
-            .border_color(rgb(if selected == Some(position) {
-                0x4a86d0
-            } else {
-                0x2a2a2a
+            .border_color(rgb(match (state.cursor, state.selected) {
+                (true, _) => 0x9cc8ff,
+                (false, true) => 0x4a86d0,
+                (false, false) => 0x2a2a2a,
             }))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.select_position(position, cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                this.click_position(position, event.modifiers(), cx);
             }))
             .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .px_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .bg(rgb(0x000000))
+                    .child(label_dot(badges.label))
+                    .child(badges.rating_text()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .px_1()
+                    .text_xs()
+                    .bg(rgb(0x000000))
+                    .child(badges.tags_text()),
+            )
             .child(
                 div()
                     .absolute()
@@ -607,8 +771,8 @@ impl FileListView {
                     .px_1()
                     .text_xs()
                     .bg(rgb(0x000000))
-                    .text_color(rgb(color))
-                    .child(label),
+                    .text_color(rgb(badges.decision_color()))
+                    .child(badges.decision_label()),
             )
     }
 
@@ -645,12 +809,85 @@ impl FileListView {
 
 impl EventEmitter<SelectionChanged> for FileListView {}
 
-/// Label and colour for a decision in the list.
-fn decision_style(decision: Decision) -> (&'static str, u32) {
-    match decision {
-        Decision::Keep => ("Keep", 0x58b368),
-        Decision::Reject => ("Reject", 0xd96c6c),
-        Decision::Undecided => ("—", 0x777777),
+/// How a row is highlighted: part of the selection, and/or the focused file.
+#[derive(Debug, Clone, Copy)]
+struct SelectState {
+    selected: bool,
+    cursor: bool,
+}
+
+/// What a list row or grid tile shows besides the file name. A small `Copy` snapshot, so the
+/// tile code does not have to hold on to the row (and its tag names).
+#[derive(Debug, Clone, Copy)]
+struct RowBadges {
+    decision: Decision,
+    rating: Rating,
+    label: Label,
+    tag_count: usize,
+}
+
+impl RowBadges {
+    fn of(row: &Row) -> Self {
+        Self {
+            decision: row.decision,
+            rating: row.rating,
+            label: row.label,
+            tag_count: row.tags.len(),
+        }
+    }
+
+    fn decision_label(self) -> &'static str {
+        match self.decision {
+            Decision::Keep => "Keep",
+            Decision::Reject => "Reject",
+            Decision::Undecided => "—",
+        }
+    }
+
+    fn decision_color(self) -> u32 {
+        match self.decision {
+            Decision::Keep => 0x58b368,
+            Decision::Reject => 0xd96c6c,
+            Decision::Undecided => 0x777777,
+        }
+    }
+
+    /// Filled stars, or nothing for an unrated file.
+    fn rating_text(self) -> Div {
+        div()
+            .text_color(rgb(0xe0b030))
+            .child("★".repeat(usize::from(self.rating.stars())))
+    }
+
+    /// "#3" for a file with three tags, or nothing.
+    fn tags_text(self) -> Div {
+        let text = if self.tag_count == 0 {
+            String::new()
+        } else {
+            format!("#{}", self.tag_count)
+        };
+        div().text_color(rgb(0x9aa7b8)).child(text)
+    }
+}
+
+/// The colour of a label as `0xRRGGBB`.
+fn label_color(label: Label) -> Option<u32> {
+    match label {
+        Label::None => None,
+        Label::Red => Some(0xd9534f),
+        Label::Yellow => Some(0xe0b030),
+        Label::Green => Some(0x58b368),
+        Label::Blue => Some(0x4a86d0),
+        Label::Purple => Some(0x9b6bd0),
+    }
+}
+
+/// A small coloured square for a label, or an empty spacer of the same size for no label.
+pub fn label_dot(label: Label) -> Div {
+    let dot = div().size(px(10.)).flex_none();
+    match label_color(label) {
+        Some(color) => dot.bg(rgb(color)),
+        None => dot,
     }
 }
 
@@ -690,7 +927,7 @@ impl Render for FileListView {
                 .child(self.header_cell("Name", SortKey::Name, None, cx))
                 .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
                 .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
-                .child(div().w(px(70.)).child("Decision"))
+                .child(div().w(px(DECISION_WIDTH)).child("Decision"))
                 .child(self.header_cell(
                     "Modified (UTC)",
                     SortKey::Modified,

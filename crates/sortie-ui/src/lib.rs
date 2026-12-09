@@ -4,6 +4,7 @@ mod actions;
 mod file_list;
 mod left_panel;
 mod right_panel;
+mod tag_input;
 mod viewer;
 mod workspace;
 
@@ -19,22 +20,66 @@ const OPEN_FOLDER_KEY: &str = "cmd-o";
 #[cfg(not(target_os = "macos"))]
 const OPEN_FOLDER_KEY: &str = "ctrl-o";
 
+/// Context of the window's bindings. `!TagInput` keeps them from firing while the user types a
+/// tag: a digit or `p` typed there must be text, not a rating or a Keep.
+const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput";
+
 /// Registers the window's key bindings. Call once at startup.
 pub fn bind_keys(cx: &mut App) {
-    let context = Some("SortieWindow");
+    let context = Some(WINDOW_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, context),
+        // Opening a folder also works from the tag input.
+        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, Some("SortieWindow")),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
         KeyBinding::new("left", SelectPrevious, context),
+        KeyBinding::new("shift-down", ExtendDown, context),
+        KeyBinding::new("shift-up", ExtendUp, context),
+        KeyBinding::new("shift-right", ExtendNext, context),
+        KeyBinding::new("shift-left", ExtendPrevious, context),
+        KeyBinding::new("secondary-a", SelectAll, context),
         KeyBinding::new("g", ToggleGrid, context),
         KeyBinding::new("z", ZoomToActual, context),
-        KeyBinding::new("0", FitToPanel, context),
+        // 0 is "no stars" now, as in Lightroom, so "fit to panel" moved to F.
+        KeyBinding::new("f", FitToPanel, context),
         KeyBinding::new("=", ZoomIn, context),
         KeyBinding::new("-", ZoomOut, context),
         KeyBinding::new("p", MarkKeep, context),
         KeyBinding::new("x", MarkReject, context),
         KeyBinding::new("u", MarkUndecided, context),
+        KeyBinding::new("0", SetRating0, context),
+        KeyBinding::new("1", SetRating1, context),
+        KeyBinding::new("2", SetRating2, context),
+        KeyBinding::new("3", SetRating3, context),
+        KeyBinding::new("4", SetRating4, context),
+        KeyBinding::new("5", SetRating5, context),
+        KeyBinding::new("6", SetLabelRed, context),
+        KeyBinding::new("7", SetLabelYellow, context),
+        KeyBinding::new("8", SetLabelGreen, context),
+        KeyBinding::new("9", SetLabelBlue, context),
+        KeyBinding::new("secondary-9", SetLabelPurple, context),
+        KeyBinding::new("l", ClearLabel, context),
+        KeyBinding::new("t", FocusTagInput, context),
+    ]);
+    // Editing keys of the tag input. They only apply while it has focus.
+    let tag_context = Some(tag_input::KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("enter", tag_input::Submit, tag_context),
+        KeyBinding::new("escape", tag_input::Cancel, tag_context),
+        KeyBinding::new("down", tag_input::HighlightNext, tag_context),
+        KeyBinding::new("up", tag_input::HighlightPrevious, tag_context),
+        KeyBinding::new("backspace", tag_input::Backspace, tag_context),
+        KeyBinding::new("delete", tag_input::Delete, tag_context),
+        KeyBinding::new("left", tag_input::Left, tag_context),
+        KeyBinding::new("right", tag_input::Right, tag_context),
+        KeyBinding::new("shift-left", tag_input::SelectLeft, tag_context),
+        KeyBinding::new("shift-right", tag_input::SelectRight, tag_context),
+        KeyBinding::new("secondary-a", tag_input::SelectAll, tag_context),
+        KeyBinding::new("home", tag_input::Home, tag_context),
+        KeyBinding::new("end", tag_input::End, tag_context),
+        KeyBinding::new("secondary-v", tag_input::Paste, tag_context),
+        KeyBinding::new("secondary-x", tag_input::Cut, tag_context),
+        KeyBinding::new("secondary-c", tag_input::Copy, tag_context),
     ]);
 }

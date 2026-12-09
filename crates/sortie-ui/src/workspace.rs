@@ -4,21 +4,25 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FocusHandle, PathPromptOptions, Subscription, Task, Window, div, prelude::*,
-    px, rgb,
+    Context, Entity, FocusHandle, Focusable, PathPromptOptions, Subscription, Task, Window, div,
+    prelude::*, px, rgb,
 };
-use sortie_core::db::{self, load::decisions_for, load::pair_rows, writer::write_changes};
+use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
 use sortie_core::{
-    Change, Decision, Filter, Metadata, ScanOptions, Session, SortKey, SortOrder, read_metadata,
-    scan,
+    Change, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey, SortOrder,
+    normalize_tag, read_metadata, scan,
 };
 
 use crate::actions::{
-    FitToPanel, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectDown, SelectNext,
-    SelectPrevious, SelectUp, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
+    ClearLabel, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel, FocusTagInput,
+    MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectAll, SelectDown, SelectNext,
+    SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
+    SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
+    SortByModified, SortByName, SortBySize, SortByType, ToggleGrid, ToggleSubfolders, ZoomIn,
+    ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
+use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
 
@@ -58,6 +62,8 @@ pub struct SortieWindow {
     flush_scheduled: bool,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
+    /// The tag text field in the right panel.
+    tag_input: Entity<TagInput>,
     /// Metadata of the selected file, with the path it belongs to. `None` while it is loading.
     info: Option<(PathBuf, Metadata)>,
     /// Incremented for every selection. A metadata read from an older selection is dropped.
@@ -67,6 +73,10 @@ pub struct SortieWindow {
     _quit_hook: Subscription,
     /// Shows the newly selected file whenever the list reports a selection change.
     _selection_hook: Subscription,
+    /// Reacts to what the user does in the tag input.
+    _tag_input_hook: Subscription,
+    /// Refreshes the autocomplete list when the tag input gains focus.
+    _tag_focus_hook: Subscription,
 }
 
 impl SortieWindow {
@@ -107,6 +117,20 @@ impl SortieWindow {
                 this.show_selection(window, cx);
             },
         );
+        let tag_input = cx.new(TagInput::new);
+        let tag_input_hook = cx.subscribe_in(
+            &tag_input,
+            window,
+            |this, _input, event: &TagInputEvent, window, cx| match event {
+                TagInputEvent::NeedsSuggestions => this.refresh_suggestions(cx),
+                TagInputEvent::Submitted(text) => this.add_tag(text, cx),
+                TagInputEvent::Cancelled => window.focus(&this.focus, cx),
+            },
+        );
+        let tag_focus = tag_input.focus_handle(cx);
+        let tag_focus_hook = cx.on_focus(&tag_focus, window, |this, _window, cx| {
+            this.refresh_suggestions(cx);
+        });
         Self {
             folder: None,
             include_subfolders: false,
@@ -120,11 +144,14 @@ impl SortieWindow {
             picker_open: false,
             list,
             viewer,
+            tag_input,
             info: None,
             info_generation: 0,
             focus,
             _quit_hook: quit_hook,
             _selection_hook: selection_hook,
+            _tag_input_hook: tag_input_hook,
+            _tag_focus_hook: tag_focus_hook,
         }
     }
 
@@ -227,6 +254,74 @@ impl SortieWindow {
         }
     }
 
+    /// Gives every selected file `rating` and queues a save.
+    fn set_rating(&mut self, stars: u8, cx: &mut Context<Self>) {
+        let Ok(rating) = Rating::new(stars) else {
+            return;
+        };
+        let changed = self.list.update(cx, |list, cx| {
+            list.edit_selection(cx, |session, rows| session.set_rating_many(rows, rating))
+        });
+        self.after_edit(changed, cx);
+    }
+
+    /// Gives every selected file the colour `label` and queues a save.
+    fn set_label(&mut self, label: Label, cx: &mut Context<Self>) {
+        let changed = self.list.update(cx, |list, cx| {
+            list.edit_selection(cx, |session, rows| session.set_label_many(rows, label))
+        });
+        self.after_edit(changed, cx);
+    }
+
+    /// Adds the typed tag to every selected file. A name that is empty or too long is
+    /// reported to the user and nothing changes.
+    fn add_tag(&mut self, text: &str, cx: &mut Context<Self>) {
+        let name = match normalize_tag(text) {
+            Ok(name) => name,
+            Err(error) => {
+                self.show_notice(format!("Tag not added: {error}"), cx);
+                return;
+            }
+        };
+        let changed = self.list.update(cx, |list, cx| {
+            list.edit_selection(cx, |session, rows| {
+                // `name` is already normalised, so this cannot fail; 0 would mean "no change".
+                session.add_tag_many(rows, &name).unwrap_or(0)
+            })
+        });
+        self.after_edit(changed, cx);
+    }
+
+    /// Removes a tag from every selected file that has it.
+    pub(crate) fn remove_tag(&mut self, name: &str, cx: &mut Context<Self>) {
+        let changed = self.list.update(cx, |list, cx| {
+            list.edit_selection(cx, |session, rows| session.remove_tag_many(rows, name))
+        });
+        self.after_edit(changed, cx);
+    }
+
+    /// Queues a save if `changed` files were edited, and redraws.
+    fn after_edit(&mut self, changed: usize, cx: &mut Context<Self>) {
+        if changed > 0 {
+            self.schedule_save(cx);
+        }
+        self.refresh_suggestions(cx);
+        cx.notify();
+    }
+
+    /// Recomputes the autocomplete list for what is typed in the tag input. The tags come from
+    /// memory (the session), so this does no I/O.
+    fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
+        let prefix = self.tag_input.read(cx).text().to_string();
+        let suggestions = self
+            .list
+            .read(cx)
+            .session()
+            .tag_suggestions(&prefix, MAX_SUGGESTIONS);
+        self.tag_input
+            .update(cx, |input, cx| input.set_suggestions(suggestions, cx));
+    }
+
     /// Shows only the files with the given decision, or all of them.
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| list.set_filter(filter, cx));
@@ -269,9 +364,9 @@ impl SortieWindow {
                     }
                     let mut result = scan(&folder, options);
                     let entries = std::mem::take(&mut result.entries);
-                    let (decisions, load_error) =
-                        decisions_for(db_path.as_deref(), &folder, &entries);
-                    let mut session = Session::new(folder, pair_rows(entries, decisions));
+                    let (loaded, load_error) = states_for(db_path.as_deref(), &folder, &entries);
+                    let mut session = Session::new(folder, pair_rows(entries, loaded.states))
+                        .with_known_tags(loaded.known_tags);
                     session.sort(key, order);
                     ScanOutcome {
                         session,
@@ -427,7 +522,10 @@ fn save_changes(
 
 impl Render for SortieWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.list.read(cx).selected().cloned();
+        let (selected, summary) = {
+            let list = self.list.read(cx);
+            (list.selected().cloned(), list.selection_summary())
+        };
         // Only show metadata that belongs to the file that is selected now.
         let info = self
             .info
@@ -467,6 +565,49 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &SelectPrevious, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_previous(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ExtendDown, _window, cx| {
+                this.list.update(cx, |list, cx| list.extend_down(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ExtendUp, _window, cx| {
+                this.list.update(cx, |list, cx| list.extend_up(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ExtendNext, _window, cx| {
+                this.list.update(cx, |list, cx| list.extend_next(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, _window, cx| {
+                this.list.update(cx, |list, cx| list.extend_previous(cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _window, cx| {
+                this.list.update(cx, |list, cx| list.select_all(cx));
+            }))
+            .on_action(cx.listener(|this, _: &SetRating0, _window, cx| this.set_rating(0, cx)))
+            .on_action(cx.listener(|this, _: &SetRating1, _window, cx| this.set_rating(1, cx)))
+            .on_action(cx.listener(|this, _: &SetRating2, _window, cx| this.set_rating(2, cx)))
+            .on_action(cx.listener(|this, _: &SetRating3, _window, cx| this.set_rating(3, cx)))
+            .on_action(cx.listener(|this, _: &SetRating4, _window, cx| this.set_rating(4, cx)))
+            .on_action(cx.listener(|this, _: &SetRating5, _window, cx| this.set_rating(5, cx)))
+            .on_action(cx.listener(|this, _: &SetLabelRed, _window, cx| {
+                this.set_label(Label::Red, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetLabelYellow, _window, cx| {
+                this.set_label(Label::Yellow, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetLabelGreen, _window, cx| {
+                this.set_label(Label::Green, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetLabelBlue, _window, cx| {
+                this.set_label(Label::Blue, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetLabelPurple, _window, cx| {
+                this.set_label(Label::Purple, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearLabel, _window, cx| {
+                this.set_label(Label::None, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusTagInput, window, cx| {
+                let handle = this.tag_input.focus_handle(cx);
+                window.focus(&handle, cx);
             }))
             .on_action(cx.listener(|this, _: &MarkKeep, _window, cx| {
                 this.mark(Decision::Keep, cx);
@@ -523,6 +664,12 @@ impl Render for SortieWindow {
                             .child(self.list.clone()),
                     ),
             )
-            .child(right_panel::render(selected, info))
+            .child(right_panel::render(
+                selected,
+                summary,
+                info,
+                &self.tag_input,
+                cx,
+            ))
     }
 }
