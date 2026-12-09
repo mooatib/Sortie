@@ -8,7 +8,10 @@ use gpui::{
     px, rgb,
 };
 use sortie_core::db::{self, load::decisions_for, load::pair_rows, writer::write_changes};
-use sortie_core::{Change, Decision, Filter, ScanOptions, Session, SortKey, SortOrder, scan};
+use sortie_core::{
+    Change, Decision, Filter, Metadata, ScanOptions, Session, SortKey, SortOrder, read_metadata,
+    scan,
+};
 
 use crate::actions::{
     FitToPanel, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectNext, SelectPrevious,
@@ -52,6 +55,10 @@ pub struct SortieWindow {
     flush_scheduled: bool,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
+    /// Metadata of the selected file, with the path it belongs to. `None` while it is loading.
+    info: Option<(PathBuf, Metadata)>,
+    /// Incremented for every selection. A metadata read from an older selection is dropped.
+    info_generation: u64,
     focus: FocusHandle,
     /// Saves pending decisions when the app quits.
     _quit_hook: Subscription,
@@ -105,6 +112,8 @@ impl SortieWindow {
             picker_open: false,
             list,
             viewer,
+            info: None,
+            info_generation: 0,
             focus,
             _quit_hook: quit_hook,
             _selection_hook: selection_hook,
@@ -120,9 +129,37 @@ impl SortieWindow {
                 list.neighbour_entries(PREFETCH_RADIUS),
             )
         };
+        let selected_path = selected.as_ref().map(|entry| entry.path.clone());
         self.viewer.update(cx, |viewer, cx| {
             viewer.show(selected, neighbours, window, cx)
         });
+        self.load_info(selected_path, cx);
+    }
+
+    /// Reads the metadata of the selected file on a background executor and shows it when ready.
+    fn load_info(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.info_generation += 1;
+        let generation = self.info_generation;
+        self.info = None;
+        let Some(path) = path else {
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let task_path = path.clone();
+            let result = cx
+                .background_spawn(async move { read_metadata(&task_path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.info_generation {
+                    return;
+                }
+                // A file that cannot be read shows no metadata; the rest of the panel still works.
+                this.info = result.ok().map(|metadata| (path, metadata));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Asks the user for a folder and scans it.
@@ -382,6 +419,13 @@ fn save_changes(
 
 impl Render for SortieWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.list.read(cx).selected().cloned();
+        // Only show metadata that belongs to the file that is selected now.
+        let info = self
+            .info
+            .as_ref()
+            .filter(|(path, _)| selected.as_ref().is_some_and(|row| &row.entry.path == path))
+            .map(|(_, metadata)| metadata);
         div()
             .id("sortie-window")
             .key_context("SortieWindow")
@@ -458,6 +502,6 @@ impl Render for SortieWindow {
                             .child(self.list.clone()),
                     ),
             )
-            .child(right_panel::render(self.list.read(cx).selected().cloned()))
+            .child(right_panel::render(selected, info))
     }
 }

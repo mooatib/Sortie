@@ -2,10 +2,11 @@
 
 use gpui::{Div, div, prelude::*, px, rgb};
 use sortie_core::format::{format_size, format_timestamp};
-use sortie_core::{Decision, Row};
+use sortie_core::{Decision, Metadata, Row};
 
 /// Draws the info for the selected file, or a hint when nothing is selected.
-pub fn render(selected: Option<Row>) -> impl IntoElement {
+/// `info` is the file's metadata once it has been read; the photo fields show only when present.
+pub fn render(selected: Option<Row>, info: Option<&Metadata>) -> impl IntoElement {
     let panel = div()
         .w(px(300.))
         .h_full()
@@ -34,10 +35,42 @@ pub fn render(selected: Option<Row>) -> impl IntoElement {
                 .child(info_row("Size", format_size(entry.size)))
                 .child(info_row("Modified", format_timestamp(entry.modified)))
                 .child(info_row("Created", format_timestamp(entry.created)))
-                // Dimensions need image decoding; they arrive with metadata reading (Step 4).
-                .child(info_row("Dimensions", "—".to_string()))
+                .child(info_row(
+                    "Dimensions",
+                    info.and_then(|m| m.dimensions)
+                        .map_or("—".to_string(), |(w, h)| format!("{w} × {h} px")),
+                ))
+                .children(photo_rows(info))
         }
     }
+}
+
+/// Rows for the EXIF fields that are present. A file with no EXIF shows none of them.
+fn photo_rows(info: Option<&Metadata>) -> Vec<Div> {
+    let Some(meta) = info else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    let text_fields = [
+        ("Camera", &meta.camera),
+        ("Lens", &meta.lens),
+        ("Exposure", &meta.exposure),
+        ("Aperture", &meta.f_number),
+        ("Focal length", &meta.focal_length),
+        ("Captured", &meta.capture_time),
+    ];
+    for (label, value) in text_fields {
+        if let Some(value) = value {
+            rows.push(info_row(label, value.clone()));
+        }
+    }
+    if let Some(iso) = meta.iso {
+        rows.push(info_row("ISO", iso.to_string()));
+    }
+    if let Some((latitude, longitude)) = meta.gps {
+        rows.push(info_row("GPS", format!("{latitude:.5}, {longitude:.5}")));
+    }
+    rows
 }
 
 fn info_row(label: &'static str, value: String) -> Div {
