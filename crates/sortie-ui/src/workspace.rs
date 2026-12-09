@@ -322,7 +322,7 @@ impl SortieWindow {
             .update(cx, |input, cx| input.set_suggestions(suggestions, cx));
     }
 
-    /// Shows only the files with the given decision, or all of them.
+    /// Shows only the files that pass `filter` (the default filter shows all of them).
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| list.set_filter(filter, cx));
     }

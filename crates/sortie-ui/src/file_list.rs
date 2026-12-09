@@ -104,7 +104,7 @@ impl FileListView {
     pub fn new(thumb_dir: Option<PathBuf>) -> Self {
         Self {
             session: Session::new(PathBuf::new(), Vec::new()),
-            filter: Filter::All,
+            filter: Filter::default(),
             visible: Vec::new(),
             selection: Selection::new(),
             key: SortKey::Name,
@@ -152,9 +152,14 @@ impl FileListView {
         &self.session
     }
 
+    /// How many rows pass the current filter.
+    pub fn visible_count(&self) -> usize {
+        self.visible.len()
+    }
+
     /// The filter currently applied.
-    pub fn filter(&self) -> Filter {
-        self.filter
+    pub fn filter(&self) -> &Filter {
+        &self.filter
     }
 
     /// Replaces the session after a scan. The session must already be sorted.
@@ -429,7 +434,7 @@ impl FileListView {
     /// is left selected, selects the row at `prefer_position` (clamped), so the selection stays
     /// near where it was.
     fn refresh_visible(&mut self, prefer_position: Option<usize>) {
-        self.visible = self.session.visible(self.filter);
+        self.visible = self.session.visible(&self.filter);
         self.selection.retain_visible(&self.visible);
         if self.selection.cursor().is_none() {
             let preferred = prefer_position.and_then(|pos| {
