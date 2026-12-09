@@ -14,11 +14,11 @@ use sortie_core::{
 };
 
 use crate::actions::{
-    FitToPanel, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectNext, SelectPrevious,
-    SortByModified, SortByName, SortBySize, SortByType, ToggleSubfolders, ZoomIn, ZoomOut,
-    ZoomToActual,
+    FitToPanel, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectDown, SelectNext,
+    SelectPrevious, SelectUp, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
+    ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
 };
-use crate::file_list::{FileListView, SelectionChanged};
+use crate::file_list::{FileListView, SelectionChanged, ViewMode};
 use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
 
@@ -30,6 +30,9 @@ const PREFETCH_RADIUS: usize = 1;
 
 /// Height of the list strip under the viewer, in logical pixels.
 const LIST_STRIP_HEIGHT: f32 = 240.0;
+
+/// Height of the strip when it shows the thumbnail grid: room for two rows of tiles.
+const GRID_STRIP_HEIGHT: f32 = 300.0;
 
 /// Root view of the main window. Three columns; the viewer takes the remaining width.
 pub struct SortieWindow {
@@ -68,7 +71,12 @@ pub struct SortieWindow {
 
 impl SortieWindow {
     /// Creates the window state and gives keyboard focus to the root.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, db_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        db_path: Option<PathBuf>,
+        thumbnail_dir: Option<PathBuf>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -90,7 +98,7 @@ impl SortieWindow {
             Some(_) => None,
             None => Some("No data folder found: decisions will not be saved.".to_string()),
         };
-        let list = cx.new(|_cx| FileListView::new());
+        let list = cx.new(|_cx| FileListView::new(thumbnail_dir));
         let viewer = cx.new(|_cx| ViewerView::new());
         let selection_hook = cx.subscribe_in(
             &list,
@@ -426,6 +434,10 @@ impl Render for SortieWindow {
             .as_ref()
             .filter(|(path, _)| selected.as_ref().is_some_and(|row| &row.entry.path == path))
             .map(|(_, metadata)| metadata);
+        let strip_height = match self.list.read(cx).view_mode() {
+            ViewMode::List => LIST_STRIP_HEIGHT,
+            ViewMode::Grid => GRID_STRIP_HEIGHT,
+        };
         div()
             .id("sortie-window")
             .key_context("SortieWindow")
@@ -443,6 +455,15 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_next(cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectDown, _window, cx| {
+                this.list.update(cx, |list, cx| list.select_down(cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectUp, _window, cx| {
+                this.list.update(cx, |list, cx| list.select_up(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleGrid, _window, cx| {
+                this.list.update(cx, |list, cx| list.toggle_view_mode(cx));
             }))
             .on_action(cx.listener(|this, _: &SelectPrevious, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_previous(cx));
@@ -495,7 +516,7 @@ impl Render for SortieWindow {
                     .child(div().flex_1().min_h_0().child(self.viewer.clone()))
                     .child(
                         div()
-                            .h(px(LIST_STRIP_HEIGHT))
+                            .h(px(strip_height))
                             .w_full()
                             .border_t_1()
                             .border_color(rgb(0x333333))

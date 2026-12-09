@@ -16,6 +16,10 @@ fn main() {
 
         sortie_ui::bind_keys(cx);
         let db_path = dirs::data_dir().map(|dir| dir.join("Sortie").join("sortie.db"));
+        // Thumbnails can always be regenerated, so they go in the cache folder when there is one.
+        let thumbnail_dir = dirs::cache_dir()
+            .or_else(dirs::data_dir)
+            .map(|dir| dir.join("Sortie").join("thumbnails"));
 
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(
@@ -25,7 +29,7 @@ fn main() {
             },
             |window, cx: &mut App| {
                 cx.new(|cx: &mut Context<SortieWindow>| {
-                    SortieWindow::new(window, cx, db_path.clone())
+                    SortieWindow::new(window, cx, db_path.clone(), thumbnail_dir.clone())
                 })
             },
         );
