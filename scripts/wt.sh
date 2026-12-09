@@ -34,18 +34,7 @@ git -C "$root" fetch origin
 # Push it later with `git push -u origin $branch`.
 git -C "$root" worktree add --no-track "$dir" -b "$branch" "$base"
 
-# The spec is usually uncommitted in the source checkout, so the new
-# worktree (built from $base) does not have it. Copy it over.
-if [ -f "$dir/$spec" ]; then
-  :
-elif [ -f "$root/$spec" ]; then
-  mkdir -p "$dir/docs/tasks"
-  cp "$root/$spec" "$dir/$spec"
-  echo "note: copied uncommitted $spec into the worktree" >&2
-else
-  echo "warning: no task spec at $spec (copy docs/tasks/_template.md first); the worktree has none" >&2
-fi
-
-echo "worktree: $(cd "$dir" && pwd)"
+abs=$(cd "$dir" && pwd)
+echo "worktree: $abs"
 echo "branch:   $branch (from $base)"
-echo "next:     cd $dir && claude \"Implement $spec. Stay within its listed scope.\""
+echo "next:     write $abs/$spec from docs/tasks/_template.md, then implement it"

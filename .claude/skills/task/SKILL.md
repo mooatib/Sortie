@@ -15,18 +15,21 @@ between steps.
 
 ## `/task <name> <goal>`
 
-1. **Spec.** Copy `docs/tasks/_template.md` to `docs/tasks/<name>.md` and fill it in from
-   the goal and `docs/implementation-plan.md`: goal, May touch, Must not touch,
-   Dependencies, safety checklist. Keep the scope as small as one vertical slice.
-2. **Overlap check.** Run `git worktree list` and read the specs of other open tasks in
-   `docs/tasks/`. If their "May touch" paths overlap yours (especially schema, migrations,
-   `Cargo.toml`/`Cargo.lock`, journal/undo core), narrow your scope or stop and report the
-   conflict. Do not start overlapping work.
-3. **Stop only for real ambiguity.** CLAUDE.md requires asking when requirements are
-   ambiguous in a way that affects data safety or architecture. Ask then, and only then.
-4. **Worktree.** Run `scripts/wt.sh <name>`. It creates `../Sortie-<name>` on `feat/<name>`
-   from `origin/main` and copies the spec in. Do all further work inside that directory
-   with absolute paths, never in the source checkout.
+1. **Worktree.** Run `scripts/wt.sh <name>` from the source checkout. It creates
+   `../Sortie-<name>` on `feat/<name>` from `origin/main`. Do all further work inside that
+   directory with absolute paths, never in the source checkout. If it reports that no spec
+   exists yet, that is expected: the spec is written next.
+2. **Spec.** In the worktree, copy `docs/tasks/_template.md` to `docs/tasks/<name>.md` and
+   fill it in from the goal and `docs/implementation-plan.md` (as it exists on `origin/main`):
+   goal, May touch, Must not touch, Dependencies, safety checklist. Keep the scope as small as
+   one vertical slice. The spec is committed with the feature in step 8.
+3. **Overlap check.** Run `git worktree list` and read the specs in `docs/tasks/` of the other
+   open task worktrees (and the source checkout). If their "May touch" paths overlap yours
+   (especially schema, migrations, `Cargo.toml`/`Cargo.lock`, journal/undo core), narrow your
+   scope or stop and report the conflict. Do not start overlapping work.
+4. **Stop only for real ambiguity.** CLAUDE.md requires asking when requirements are
+   ambiguous in a way that affects data safety or architecture. Ask then, and only then. If
+   you stop here or at step 3, leave the worktree and spec in place and say so in the report.
 5. **Implement.** Spawn a general-purpose Agent whose prompt says: work only in
    `/…/Sortie-<name>`, implement `docs/tasks/<name>.md`, stay inside its scope, follow
    CLAUDE.md, commit in small steps. Give it the spec text, not just the path.
