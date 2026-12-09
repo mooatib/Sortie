@@ -1,15 +1,20 @@
 //! The virtualized file list: visible rows, selection, sort and filter state.
 //! The rows themselves live in the core `Session`; this view only decides what to show.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{
-    Context, Div, EventEmitter, ScrollStrategy, Stateful, UniformListScrollHandle, Window, div,
-    prelude::*, px, rgb, uniform_list,
+    Context, Div, EventEmitter, ObjectFit, RenderImage, ScrollStrategy, Stateful, StyledImage,
+    UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rgb, uniform_list,
 };
+use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
-use sortie_core::preview::neighbours;
+use sortie_core::preview::{PreviewCache, neighbours};
+use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
+use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
 use sortie_core::{Decision, FileEntry, Filter, Row, Session, SortKey, SortOrder};
 
 /// Height of every row. `uniform_list` needs a fixed height to scroll 50k rows smoothly.
@@ -17,6 +22,34 @@ const ROW_HEIGHT: f32 = 24.0;
 
 /// Width of the modified-time column. Wide enough for "YYYY-MM-DD HH:MM UTC".
 const MODIFIED_WIDTH: f32 = 170.0;
+
+/// Width and height of one thumbnail tile, in logical pixels.
+const TILE_SIZE: f32 = 112.0;
+
+/// Space between tiles, and around the grid, in logical pixels.
+const TILE_GAP: f32 = 8.0;
+
+/// Memory budget for decoded thumbnails kept for drawing: 128 MB, about 500 full tiles.
+const THUMB_MEMORY_BUDGET: usize = 128 * 1024 * 1024;
+
+/// Most thumbnail jobs running at once. Bounds CPU use and the work wasted on tiles the
+/// user has already scrolled past.
+const MAX_THUMBS_IN_FLIGHT: usize = 6;
+
+/// How the file list is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    /// One detailed row per file.
+    List,
+    /// Rows of thumbnail tiles.
+    Grid,
+}
+
+/// Largest size of the on-disk thumbnail cache: 500 MB.
+const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
+
+/// A thumbnail ready to draw, with its size in bytes for the memory budget.
+type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
 
 /// Sent when the selected file changes, so the viewer can show it.
 pub struct SelectionChanged;
@@ -32,11 +65,35 @@ pub struct FileListView {
     key: SortKey,
     order: SortOrder,
     scroll: UniformListScrollHandle,
+    mode: ViewMode,
+    /// Scroll state of the grid. Separate from `scroll`, because each belongs to one list element.
+    grid_scroll: UniformListScrollHandle,
+    /// Tiles per row, from the last measured width. Starts at a guess until the first paint.
+    columns: usize,
+    /// Width available to the grid, in logical pixels, as last measured.
+    grid_width: Option<f32>,
+    /// Where thumbnails are cached on disk. `None` turns the disk cache off.
+    thumb_dir: Option<PathBuf>,
+    /// True once the disk cache has been pruned in this run.
+    cache_pruned: bool,
+    /// Thumbnails ready to draw, least recently used evicted first.
+    thumbs: PreviewCache<Arc<RenderImage>>,
+    /// Every path ever inserted into `thumbs` since the last reset, so they can be freed.
+    thumb_keys: HashSet<PathBuf>,
+    /// Files whose thumbnail is being made right now.
+    thumbs_in_flight: HashSet<PathBuf>,
+    /// Files that cannot have a thumbnail (RAW, corrupt, ...). They keep a placeholder tile.
+    thumbs_failed: HashSet<PathBuf>,
+    /// Incremented when the session is replaced; results of older jobs are dropped.
+    thumb_generation: u64,
+    /// Images the cache let go of. They are dropped on the GPU at the next render,
+    /// because that is where a `Window` is at hand.
+    to_drop: Vec<Arc<RenderImage>>,
 }
 
 impl FileListView {
-    /// An empty list sorted by name, showing every file.
-    pub fn new() -> Self {
+    /// An empty list sorted by name, showing every file. Thumbnails are cached in `thumb_dir`.
+    pub fn new(thumb_dir: Option<PathBuf>) -> Self {
         Self {
             session: Session::new(PathBuf::new(), Vec::new()),
             filter: Filter::All,
@@ -45,7 +102,36 @@ impl FileListView {
             key: SortKey::Name,
             order: SortOrder::Ascending,
             scroll: UniformListScrollHandle::new(),
+            mode: ViewMode::List,
+            grid_scroll: UniformListScrollHandle::new(),
+            columns: 4,
+            grid_width: None,
+            thumb_dir,
+            cache_pruned: false,
+            thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
+            thumb_keys: HashSet::new(),
+            thumbs_in_flight: HashSet::new(),
+            thumbs_failed: HashSet::new(),
+            thumb_generation: 0,
+            to_drop: Vec::new(),
         }
+    }
+
+    /// The current view mode.
+    pub fn view_mode(&self) -> ViewMode {
+        self.mode
+    }
+
+    /// Switches between the detailed list and the thumbnail grid, keeping the selection in view.
+    pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
+        self.mode = match self.mode {
+            ViewMode::List => ViewMode::Grid,
+            ViewMode::Grid => ViewMode::List,
+        };
+        if let Some(position) = self.selected_position() {
+            self.scroll_to_position(position);
+        }
+        cx.notify();
     }
 
     /// The current sort column and direction. A scan sorts its rows with it before they arrive.
@@ -65,13 +151,32 @@ impl FileListView {
 
     /// Replaces the session after a scan. The session must already be sorted.
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.prune_disk_cache(cx);
         let before = self.selected_path();
         self.session = session;
         self.selected_row = None;
+        self.reset_thumbnails();
         self.refresh_visible(Some(0));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
         cx.notify();
+    }
+
+    /// Trims the on-disk thumbnail cache to `DISK_CACHE_BUDGET`, once per run, off the UI thread.
+    fn prune_disk_cache(&mut self, cx: &mut Context<Self>) {
+        if self.cache_pruned {
+            return;
+        }
+        self.cache_pruned = true;
+        let Some(dir) = self.thumb_dir.clone() else {
+            return;
+        };
+        cx.background_spawn(async move {
+            // Best effort: a missing directory or a failed removal is not worth reporting.
+            let _ = ThumbnailDiskCache::new(dir).prune(DISK_CACHE_BUDGET);
+        })
+        .detach();
     }
 
     /// Sorts by `key`. Choosing the current key again reverses the direction.
@@ -105,6 +210,7 @@ impl FileListView {
         self.filter = filter;
         self.refresh_visible(position);
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
         cx.notify();
     }
@@ -147,6 +253,34 @@ impl FileListView {
             .selected_position()
             .map_or(0, |pos| pos.saturating_sub(1));
         self.select_position(previous, cx);
+    }
+
+    /// Moves the selection one row down. In the grid that is one grid row (`columns` files).
+    pub fn select_down(&mut self, cx: &mut Context<Self>) {
+        self.select_vertical(true, cx);
+    }
+
+    /// Moves the selection one row up. In the grid that is one grid row (`columns` files).
+    pub fn select_up(&mut self, cx: &mut Context<Self>) {
+        self.select_vertical(false, cx);
+    }
+
+    fn select_vertical(&mut self, down: bool, cx: &mut Context<Self>) {
+        let Some(position) = self.selected_position() else {
+            self.select_position(0, cx);
+            return;
+        };
+        let target = match self.mode {
+            ViewMode::List => {
+                if down {
+                    (position + 1).min(self.visible.len().saturating_sub(1))
+                } else {
+                    position.saturating_sub(1)
+                }
+            }
+            ViewMode::Grid => grid::step_vertical(position, self.columns, self.visible.len(), down),
+        };
+        self.select_position(target, cx);
     }
 
     /// Takes the queued decision changes out of the session, for saving.
@@ -201,8 +335,106 @@ impl FileListView {
             return;
         };
         self.selected_row = Some(row);
-        self.scroll
-            .scroll_to_item(position, ScrollStrategy::Nearest);
+        self.scroll_to_position(position);
+    }
+
+    /// Scrolls the list that is on screen so the file at `position` is visible. In the grid
+    /// the scrolled item is a whole row of tiles.
+    fn scroll_to_position(&self, position: usize) {
+        match self.mode {
+            ViewMode::List => self
+                .scroll
+                .scroll_to_item(position, ScrollStrategy::Nearest),
+            ViewMode::Grid => self.grid_scroll.scroll_to_item(
+                grid::row_of(position, self.columns),
+                ScrollStrategy::Nearest,
+            ),
+        }
+    }
+
+    /// Forgets all thumbnails after the session changed. Jobs still running are ignored
+    /// when they finish, because their generation is old.
+    fn reset_thumbnails(&mut self) {
+        self.thumb_generation += 1;
+        self.thumbs_in_flight.clear();
+        self.thumbs_failed.clear();
+        // `PreviewCache` cannot list its values, so the images are fetched by the keys we
+        // remembered. Keys the cache has already evicted simply return `None`.
+        for path in std::mem::take(&mut self.thumb_keys) {
+            if let Some(image) = self.thumbs.get(&path) {
+                // Cloning an `Arc` copies a pointer, not the pixels.
+                self.to_drop.push(image.clone());
+            }
+        }
+        self.thumbs = PreviewCache::new(THUMB_MEMORY_BUDGET);
+    }
+
+    /// Starts a background job for the thumbnail of `entry`, unless it is cached, running,
+    /// known to fail, or the in-flight limit is reached (a later render asks again).
+    fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
+        if self.thumbs.contains(&entry.path)
+            || self.thumbs_in_flight.contains(&entry.path)
+            || self.thumbs_failed.contains(&entry.path)
+            || self.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT
+        {
+            return;
+        }
+        if !thumbnail_supported(&entry.path) {
+            self.thumbs_failed.insert(entry.path.clone());
+            return;
+        }
+        self.thumbs_in_flight.insert(entry.path.clone());
+        let generation = self.thumb_generation;
+        // The job needs owned data: it outlives this call and runs on another thread.
+        // Cloning one `FileEntry` and one small `PathBuf` per job is cheap.
+        let entry = entry.clone();
+        let disk = self.thumb_dir.clone().map(ThumbnailDiskCache::new);
+        cx.spawn(async move |this, cx| {
+            let job_entry = entry.clone();
+            let result = cx
+                .background_spawn(async move { make_thumbnail(&job_entry, disk.as_ref()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_thumbnail(generation, entry.path, result, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Stores a finished thumbnail, unless the session has changed since the job started.
+    fn finish_thumbnail(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        result: ThumbResult,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.thumb_generation {
+            return;
+        }
+        self.thumbs_in_flight.remove(&path);
+        match result {
+            Ok((image, bytes)) => {
+                self.thumb_keys.insert(path.clone());
+                let removed = self.thumbs.insert(path, image, bytes);
+                self.to_drop.extend(removed);
+            }
+            Err(()) => {
+                self.thumbs_failed.insert(path);
+            }
+        }
+        // Redraw: shows the tile, and lets the next render ask for more tiles.
+        cx.notify();
+    }
+
+    /// Records the width available to the grid. A change can change the column count.
+    fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let columns = grid::columns(width - 2.0 * TILE_GAP, TILE_SIZE, TILE_GAP);
+        if self.grid_width != Some(width) || self.columns != columns {
+            self.grid_width = Some(width);
+            self.columns = columns;
+            cx.notify();
+        }
     }
 
     /// The path of the selected file, if any.
@@ -284,6 +516,102 @@ impl FileListView {
             .collect()
     }
 
+    /// Builds the grid rows in `range`. Each row holds up to `columns` tiles. Tiles on screen
+    /// ask for their thumbnail here.
+    fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
+        let selected = self.selected_position();
+        let columns = self.columns;
+        range
+            .map(|grid_row| {
+                let mut row = div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(TILE_GAP))
+                    .px(px(TILE_GAP))
+                    .pt(px(TILE_GAP))
+                    .h(px(TILE_SIZE + TILE_GAP));
+                for position in grid::row_items(grid_row, columns, self.visible.len()) {
+                    let Some(index) = self.visible.get(position).copied() else {
+                        continue;
+                    };
+                    let Some(entry_row) = self.session.rows().get(index) else {
+                        continue;
+                    };
+                    let entry = entry_row.entry.clone();
+                    let decision = entry_row.decision;
+                    self.request_thumbnail(&entry, cx);
+                    let image = self.thumbs.get(&entry.path).cloned();
+                    row = row.child(self.tile(position, &entry, decision, image, selected, cx));
+                }
+                row
+            })
+            .collect()
+    }
+
+    /// One tile: the thumbnail (or a placeholder with the file name) and a decision badge.
+    fn tile(
+        &self,
+        position: usize,
+        entry: &FileEntry,
+        decision: Decision,
+        image: Option<Arc<RenderImage>>,
+        selected: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (label, color) = decision_style(decision);
+        let body = match image {
+            Some(image) => img(image)
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_1()
+                .text_xs()
+                .text_color(rgb(0x777777))
+                .overflow_hidden()
+                .child(if self.thumbs_failed.contains(&entry.path) {
+                    entry.extension_lossy().to_uppercase()
+                } else {
+                    String::new()
+                })
+                .into_any_element(),
+        };
+        div()
+            .id(position)
+            .relative()
+            .w(px(TILE_SIZE))
+            .h(px(TILE_SIZE))
+            .flex_none()
+            .overflow_hidden()
+            .bg(rgb(0x161616))
+            .border_2()
+            .border_color(rgb(if selected == Some(position) {
+                0x4a86d0
+            } else {
+                0x2a2a2a
+            }))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.select_position(position, cx);
+            }))
+            .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .right_0()
+                    .px_1()
+                    .text_xs()
+                    .bg(rgb(0x000000))
+                    .text_color(rgb(color))
+                    .child(label),
+            )
+    }
+
     /// One header cell. Clicking it sorts by that column.
     fn header_cell(
         &self,
@@ -327,7 +655,25 @@ fn decision_style(decision: Decision) -> (&'static str, u32) {
 }
 
 impl Render for FileListView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Free the GPU copies of thumbnails the cache has let go of. A failure means the
+        // image was already gone, which is fine.
+        for image in self.to_drop.drain(..) {
+            let _ = window.drop_image(image);
+        }
+
+        let toggle = div()
+            .id("toggle-view-mode")
+            .px_2()
+            .cursor_pointer()
+            .text_color(rgb(0xbbbbbb))
+            .hover(|b| b.text_color(rgb(0xffffff)))
+            .on_click(cx.listener(|this, _event, _window, cx| this.toggle_view_mode(cx)))
+            .child(match self.mode {
+                ViewMode::List => "Grid",
+                ViewMode::Grid => "List",
+            });
+
         let header = div()
             .flex()
             .flex_row()
@@ -338,23 +684,85 @@ impl Render for FileListView {
             .text_sm()
             .text_color(rgb(0x999999))
             .border_b_1()
-            .border_color(rgb(0x333333))
-            .child(self.header_cell("Name", SortKey::Name, None, cx))
-            .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
-            .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
-            .child(div().w(px(70.)).child("Decision"))
-            .child(self.header_cell(
-                "Modified (UTC)",
-                SortKey::Modified,
-                Some(MODIFIED_WIDTH),
-                cx,
-            ));
+            .border_color(rgb(0x333333));
+        let header = match self.mode {
+            ViewMode::List => header
+                .child(self.header_cell("Name", SortKey::Name, None, cx))
+                .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
+                .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
+                .child(div().w(px(70.)).child("Decision"))
+                .child(self.header_cell(
+                    "Modified (UTC)",
+                    SortKey::Modified,
+                    Some(MODIFIED_WIDTH),
+                    cx,
+                )),
+            ViewMode::Grid => header
+                .child(self.header_cell("Name", SortKey::Name, None, cx))
+                .child(self.header_cell("Modified", SortKey::Modified, Some(90.), cx))
+                .child(self.header_cell("Size", SortKey::Size, Some(60.), cx)),
+        }
+        .child(toggle);
 
-        let rows = cx.processor(|this: &mut Self, range, _window, cx| this.rows(range, cx));
-        div().flex().flex_col().size_full().child(header).child(
-            uniform_list("file-rows", self.visible.len(), rows)
-                .track_scroll(&self.scroll)
-                .flex_1(),
-        )
+        let body = match self.mode {
+            ViewMode::List => {
+                let rows = cx.processor(|this: &mut Self, range, _window, cx| this.rows(range, cx));
+                uniform_list("file-rows", self.visible.len(), rows)
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .into_any_element()
+            }
+            ViewMode::Grid => {
+                let entity = cx.entity();
+                // An invisible canvas that reports the grid's width each time it is painted.
+                let measure = canvas(
+                    move |bounds, _window, cx| {
+                        let width: f32 = bounds.size.width.into();
+                        entity.update(cx, |list, cx| list.record_grid_width(width, cx));
+                    },
+                    |_bounds, _state, _window, _cx| {},
+                )
+                .absolute()
+                .size_full();
+                let row_count = grid::row_count(self.visible.len(), self.columns);
+                let rows =
+                    cx.processor(|this: &mut Self, range, _window, cx| this.grid_rows(range, cx));
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(measure)
+                    .child(
+                        uniform_list("thumb-rows", row_count, rows)
+                            .track_scroll(&self.grid_scroll)
+                            .size_full(),
+                    )
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(body)
     }
+}
+
+/// Makes the thumbnail of `entry` (from the disk cache when possible) and converts it for
+/// GPUI. Runs on a background thread. Returns the image and its size in bytes.
+fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> ThumbResult {
+    let thumb = match disk {
+        Some(cache) => thumbnail::load(entry, DEFAULT_MAX_SIDE, cache),
+        None => thumbnail::generate(&entry.path, DEFAULT_MAX_SIDE),
+    }
+    .map_err(|error| eprintln!("thumbnail failed: {error}"))?;
+    let bytes = thumb.rgba.len();
+    let mut rgba = thumb.rgba;
+    // GPUI draws BGRA, so the red and blue channels of every pixel are swapped.
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba).ok_or(())?;
+    Ok((Arc::new(RenderImage::new([Frame::new(buffer)])), bytes))
 }

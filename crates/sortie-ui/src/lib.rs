@@ -24,10 +24,11 @@ pub fn bind_keys(cx: &mut App) {
     let context = Some("SortieWindow");
     cx.bind_keys([
         KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, context),
-        KeyBinding::new("down", SelectNext, context),
-        KeyBinding::new("up", SelectPrevious, context),
+        KeyBinding::new("down", SelectDown, context),
+        KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
         KeyBinding::new("left", SelectPrevious, context),
+        KeyBinding::new("g", ToggleGrid, context),
         KeyBinding::new("z", ZoomToActual, context),
         KeyBinding::new("0", FitToPanel, context),
         KeyBinding::new("=", ZoomIn, context),
