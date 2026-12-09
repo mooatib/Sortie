@@ -35,7 +35,16 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **`OsTrash` is untested against the real trash.** Tests use a fake. Fix: try Undo by hand on Windows, macOS and Linux, including external drives.
 - **Run, Cancel and Undo were not seen working in a window**, and the Process panel has no UI tests (including the plan-generation guard).
 - **Copies keep the source's modified time but not its permissions**, and the destination folder is not fsynced.
-- **Move and Organize in place are preview-only** until step 9c.
+
+## From Move and Organize in place (Phase D step 9c, PR #20)
+
+- **Same-filesystem move has a small overwrite race on filesystems without hard links.** The no-replace rename uses a hard link then unlink; where hard links are unsupported (FAT, exFAT) it falls back to an exists-check plus `rename`, which replaces a file that appears in between. Fix: `renameat2` with `RENAME_NOREPLACE` on Linux and `MoveFileEx` without `REPLACE_EXISTING` on Windows, which needs a design decision because it needs `unsafe` or a new dependency. Found in `crates/sortie-core/src/journal/mv.rs` (`rename_without_replacing`).
+- **Undo of a move does not verify the file's content.** Renames are journaled with a zero hash, so undo cannot tell that the file at the destination was replaced after the move, and would move an unrelated file back. Fix: store a real size and hash (or size and mtime) for renames and compare before undoing. Same zero hash in `recover_move`. Found in `crates/sortie-core/src/journal/undo.rs` (`undo_move`).
+- **Undo of a cross-device move can discard later edits.** It copies the file back and then trashes the moved file, without checking whether it changed since the move. The edited version only survives in the OS trash. Fix: verify against the journaled hash before trashing, and report instead of trashing when it differs. The original of a cross-device move also stays in the OS trash after undo.
+- **The file grid and the Process panel's items are not refreshed after a move or undo.** After a Move or Organize run the panel disables Run until the folder is reopened, and the main grid keeps listing the old paths. Fix: re-scan the source folder after a move run or undo and rebuild the panel's items. Found in `crates/sortie-ui/src/process_panel.rs` and `workspace.rs`.
+- **The run result and progress text follow the current strategy, not the run's.** Changing the strategy while a finished report is showing relabels "moved" as "copied". Fix: store the strategy in `RunStatus`. Found in `crates/sortie-ui/src/process_panel.rs`.
+- **The cross-device move path was only tested through an injected rename error**, not on two real filesystems, and Move, Organize and their undo were not run by hand in a window.
+- **A symlink cannot be moved across filesystems** and is reported as a per-file error; decide whether that should instead recreate the link.
 
 ## From the comment removal (PR #18)
 

@@ -63,7 +63,7 @@ fn run_copy(
     sender: &Sender<RunMessage>,
 ) -> Result<RunReport, String> {
     let conn = db::open(db_path).map_err(|err| err.to_string())?;
-    execute(plan, &conn, cancel, &mut |progress| {
+    execute(plan, &conn, &OsTrash, cancel, &mut |progress| {
         let _ = sender.send(RunMessage::Progress(progress));
     })
     .map_err(|err| err.to_string())
@@ -96,6 +96,7 @@ pub struct ProcessPanel {
     undo: UndoStatus,
     undo_target: Option<i64>,
     plan_consumed: bool,
+    sources_moved: bool,
     focus: FocusHandle,
 }
 
@@ -129,6 +130,7 @@ impl ProcessPanel {
             undo: UndoStatus::Idle,
             undo_target: None,
             plan_consumed: false,
+            sources_moved: false,
             focus: cx.focus_handle(),
         };
         panel.load_dates(cx);
@@ -194,11 +196,7 @@ impl ProcessPanel {
 
     fn can_run(&self) -> bool {
         let has_work = matches!(&self.plan, Some(Ok(plan)) if !plan.operations.is_empty());
-        has_work
-            && self.settings.strategy == Strategy::Copy
-            && self.db_path.is_some()
-            && !self.plan_consumed
-            && !self.busy()
+        has_work && self.db_path.is_some() && !self.plan_consumed && !self.busy()
     }
 
     fn refresh_undo_target(&self, cx: &mut Context<Self>) {
@@ -287,6 +285,9 @@ impl ProcessPanel {
                 match result {
                     Ok(report) => self.run = RunStatus::Finished(report),
                     Err(message) => self.run = RunStatus::Failed(message),
+                }
+                if self.settings.strategy != Strategy::Copy {
+                    self.sources_moved = true;
                 }
                 if run_generation == self.generation {
                     self.plan_consumed = true;
@@ -435,17 +436,17 @@ impl ProcessPanel {
         }
 
         let mut section = div().flex().flex_col().gap_1().child(buttons);
-        if self.settings.strategy != Strategy::Copy {
+        if self.db_path.is_none() {
+            section = section.child(div().text_sm().text_color(rgb(0xe0a030)).child(
+                "No data folder found: a run cannot be journaled, so it cannot be started.",
+            ));
+        } else if self.sources_moved {
             section = section.child(
                 div()
                     .text_sm()
                     .text_color(rgb(0x888888))
-                    .child("Run is only available for Copy. Move and Organize in place are preview only for now."),
+                    .child("Files were moved. Reopen the folder to plan again."),
             );
-        } else if self.db_path.is_none() {
-            section = section.child(div().text_sm().text_color(rgb(0xe0a030)).child(
-                "No data folder found: a run cannot be journaled, so it cannot be started.",
-            ));
         } else if self.plan_consumed {
             section = section.child(
                 div()
@@ -459,7 +460,8 @@ impl ProcessPanel {
             RunStatus::Running { progress, .. } => {
                 section.child(div().text_sm().child(match progress {
                     Some(p) => format!(
-                        "Copying {} of {}: {}",
+                        "{} {} of {}: {}",
+                        self.settings.strategy.verb(),
                         p.finished + 1,
                         p.total,
                         p.current.display()
@@ -469,9 +471,10 @@ impl ProcessPanel {
             }
             RunStatus::Finished(report) => {
                 let head = format!(
-                    "{} {} copied, {} failed{}",
+                    "{} {} {}, {} failed{}",
                     report.done,
                     plural(report.done),
+                    self.settings.strategy.past(),
                     report.failed.len(),
                     if report.cancelled { ", cancelled" } else { "" }
                 );
@@ -493,7 +496,7 @@ impl ProcessPanel {
             UndoStatus::Working => section.child(div().text_sm().child("Undoing…")),
             UndoStatus::Done(report) => section
                 .child(div().text_sm().child(format!(
-                    "Undo of run #{}: {} {} sent to the trash, {} left alone",
+                    "Undo of run #{}: {} {} undone, {} left alone",
                     report.run_id,
                     report.undone,
                     plural(report.undone),
@@ -641,6 +644,27 @@ fn error_list(id: &'static str, errors: &[(PathBuf, String)]) -> Stateful<Div> {
         );
     }
     list
+}
+
+trait StrategyText {
+    fn verb(self) -> &'static str;
+    fn past(self) -> &'static str;
+}
+
+impl StrategyText for Strategy {
+    fn verb(self) -> &'static str {
+        match self {
+            Strategy::Copy => "Copying",
+            Strategy::Move | Strategy::OrganizeInPlace => "Moving",
+        }
+    }
+
+    fn past(self) -> &'static str {
+        match self {
+            Strategy::Copy => "copied",
+            Strategy::Move | Strategy::OrganizeInPlace => "moved",
+        }
+    }
 }
 
 fn plural(count: usize) -> &'static str {

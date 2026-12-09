@@ -24,6 +24,7 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
     for op in journal.ops_in_state(OpState::Started)? {
         let completed = match op.kind {
             JournalKind::Copy => recover_copy(&journal, &op)?,
+            JournalKind::Move => recover_move(&journal, &op)?,
             JournalKind::Mkdir => recover_mkdir(&journal, &op)?,
         };
         if completed {
@@ -68,6 +69,35 @@ fn recover_copy(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalEr
                 op.id,
                 "interrupted: the file at the destination could not be verified and was left in place",
             )?;
+            Ok(false)
+        }
+    }
+}
+
+fn recover_move(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {
+    let destination = fs::symlink_metadata(&op.destination);
+    let source_present = op
+        .source
+        .as_deref()
+        .is_some_and(|path| fs::symlink_metadata(path).is_ok());
+    match (destination, source_present) {
+        (Ok(meta), false) => {
+            journal.mark_done(op.id, meta.len(), &[0; 32])?;
+            Ok(true)
+        }
+        (Err(_), true) => {
+            journal.mark_failed(op.id, "interrupted before the file was moved")?;
+            Ok(false)
+        }
+        (Ok(_), true) => {
+            journal.mark_failed(
+                op.id,
+                "interrupted: the file exists at both places and both were left in place",
+            )?;
+            Ok(false)
+        }
+        (Err(_), false) => {
+            journal.mark_failed(op.id, "interrupted: the file could not be found")?;
             Ok(false)
         }
     }
