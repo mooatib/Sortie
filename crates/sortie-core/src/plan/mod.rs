@@ -165,16 +165,18 @@ pub fn build_plan(
     root: &Path,
     settings: &OutputSettings,
 ) -> Result<OperationPlan, PlanError> {
-    let (base, kind) = match settings.strategy {
-        Strategy::Copy => (
-            settings.target.as_deref().ok_or(PlanError::NoTarget)?,
-            OpKind::Copy,
-        ),
-        Strategy::Move => (
-            settings.target.as_deref().ok_or(PlanError::NoTarget)?,
-            OpKind::Move,
-        ),
-        Strategy::OrganizeInPlace => (root, OpKind::Move),
+    let kept_base = match settings.strategy {
+        Strategy::Copy | Strategy::Move => settings.target.as_deref(),
+        Strategy::OrganizeInPlace => Some(root),
+    };
+    let kind = match settings.strategy {
+        Strategy::Copy => OpKind::Copy,
+        Strategy::Move | Strategy::OrganizeInPlace => OpKind::Move,
+    };
+    let base = match kept_base {
+        Some(base) => base,
+        None if items.is_empty() => root,
+        None => return Err(PlanError::NoTarget),
     };
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();

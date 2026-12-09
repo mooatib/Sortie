@@ -614,12 +614,26 @@ fn rejects_are_moved_into_the_rejected_folder_inside_the_source() {
 }
 
 #[test]
-fn rejects_do_not_need_a_target_only_kept_items_do() {
+fn rejects_alone_are_planned_without_a_target() {
     let (_t, src, _dst) = setup(&["bad.jpg"]);
     let rejects = [item(&src.join("bad.jpg"), day(), &[])];
     let s = reject_settings(Strategy::Copy, None);
+    let plan = build_plan(&[], &rejects, &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 1);
     assert_eq!(
-        build_plan(&[], &rejects, &src, &s),
+        plan.operations[0].destination,
+        src.join("_rejected").join("bad.jpg")
+    );
+}
+
+#[test]
+fn kept_items_still_need_a_target_even_with_rejects() {
+    let (_t, src, _dst) = setup(&["a.jpg", "bad.jpg"]);
+    let kept = [item(&src.join("a.jpg"), day(), &[])];
+    let rejects = [item(&src.join("bad.jpg"), day(), &[])];
+    let s = reject_settings(Strategy::Copy, None);
+    assert_eq!(
+        build_plan(&kept, &rejects, &src, &s),
         Err(PlanError::NoTarget)
     );
 }
@@ -627,7 +641,6 @@ fn rejects_do_not_need_a_target_only_kept_items_do() {
 #[test]
 fn a_reject_gets_a_suffix_when_a_kept_file_claims_the_name() {
     let (_t, src, _dst) = setup(&["a.jpg", "bad/a.jpg"]);
-    write(&src.join("_rejected").join("keep.txt"));
     let kept = [item(&src.join("a.jpg"), day(), &[])];
     let rejects = [item(&src.join("bad").join("a.jpg"), day(), &[])];
     let s = reject_settings(Strategy::OrganizeInPlace, None);

@@ -286,11 +286,13 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                let did_work = matches!(&result, Ok(report) if report.done > 0);
                 match result {
                     Ok(report) => self.run = RunStatus::Finished(report),
                     Err(message) => self.run = RunStatus::Failed(message),
                 }
-                let moved = matches!(&self.plan, Some(Ok(plan)) if plan.move_count() > 0);
+                let moved =
+                    did_work && matches!(&self.plan, Some(Ok(plan)) if plan.move_count() > 0);
                 if run_generation == self.generation && moved {
                     self.sources_moved = true;
                 }
@@ -329,6 +331,7 @@ impl ProcessPanel {
                     Err(message) => UndoStatus::Failed(message),
                 };
                 this.run = RunStatus::Idle;
+                this.sources_moved = false;
                 this.refresh_undo_target(cx);
                 this.replan(cx);
             });
