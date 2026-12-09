@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use super::copy::hash_file;
+use super::mv::move_file;
 use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState, Trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub fn undo_run(
     {
         let outcome = match op.kind {
             JournalKind::Copy => undo_copy(op, trash),
+            JournalKind::Move => undo_move(op, trash),
             JournalKind::Mkdir => undo_mkdir(&op.destination),
         };
         match outcome {
@@ -77,6 +79,25 @@ fn undo_copy(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
         return Err("modified since copy".to_string());
     }
     trash.trash(destination).map_err(|err| err.to_string())
+}
+
+fn undo_move(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
+    let Some(original) = &op.source else {
+        return Err("the journal has no original location".to_string());
+    };
+    match fs::symlink_metadata(&op.destination) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err("the moved file is no longer there".to_string());
+        }
+        Err(err) => return Err(format!("cannot inspect the moved file: {err}")),
+    }
+    if fs::symlink_metadata(original).is_ok() {
+        return Err("the original location is occupied".to_string());
+    }
+    move_file(&op.destination, original, trash)
+        .map(|_| ())
+        .map_err(|err| err.to_string())
 }
 
 fn matches_journal(path: &Path, op: &JournalOp) -> bool {

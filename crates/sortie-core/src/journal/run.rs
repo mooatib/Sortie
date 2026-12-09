@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rusqlite::Connection;
 
 use super::copy::copy_file;
-use super::{Journal, JournalError, JournalKind, JournalOp, RunState};
+use super::mv::move_file;
+use super::{Journal, JournalError, JournalKind, JournalOp, RunState, Trash};
 use crate::plan::OperationPlan;
 
 #[derive(Debug, Clone, Default)]
@@ -44,8 +45,6 @@ pub struct RunReport {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
-    #[error("moving files cannot be run yet")]
-    MoveNotSupported,
     #[error(transparent)]
     Journal(#[from] JournalError),
 }
@@ -53,16 +52,17 @@ pub enum RunError {
 pub fn execute(
     plan: &OperationPlan,
     conn: &Connection,
+    trash: &dyn Trash,
     cancel: &CancelFlag,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<RunReport, RunError> {
-    if plan.move_count() > 0 {
-        return Err(RunError::MoveNotSupported);
-    }
     let journal = Journal::new(conn);
     let run_id = journal.begin_run(plan)?;
     let ops = journal.ops_of(run_id)?;
-    let total = ops.iter().filter(|op| op.kind == JournalKind::Copy).count();
+    let total = ops
+        .iter()
+        .filter(|op| op.kind != JournalKind::Mkdir)
+        .count();
     let mut report = RunReport {
         run_id,
         done: 0,
@@ -77,13 +77,13 @@ pub fn execute(
         }
         match op.kind {
             JournalKind::Mkdir => make_dir(&journal, op, &mut report)?,
-            JournalKind::Copy => {
+            JournalKind::Copy | JournalKind::Move => {
                 progress(Progress {
                     finished,
                     total,
                     current: op.source.clone().unwrap_or_default(),
                 });
-                copy_one(&journal, op, &mut report)?;
+                transfer_one(&journal, trash, op, &mut report)?;
                 finished += 1;
             }
         }
@@ -117,8 +117,9 @@ fn make_dir(
     }
 }
 
-pub(super) fn copy_one(
+pub(super) fn transfer_one(
     journal: &Journal<'_>,
+    trash: &dyn Trash,
     op: &JournalOp,
     report: &mut RunReport,
 ) -> Result<(), JournalError> {
@@ -132,13 +133,20 @@ pub(super) fn copy_one(
         report.failed.push((source.clone(), err.to_string()));
         return Ok(());
     }
-    match copy_file(source, &op.destination) {
-        Ok(outcome) => {
-            journal.mark_done(op.id, outcome.size, &outcome.hash)?;
+    let outcome = match op.kind {
+        JournalKind::Move => move_file(source, &op.destination, trash)
+            .map(|moved| (moved.size, moved.hash))
+            .map_err(|err| err.to_string()),
+        _ => copy_file(source, &op.destination)
+            .map(|copied| (copied.size, copied.hash))
+            .map_err(|err| err.to_string()),
+    };
+    match outcome {
+        Ok((size, hash)) => {
+            journal.mark_done(op.id, size, &hash)?;
             report.done += 1;
         }
-        Err(err) => {
-            let message = err.to_string();
+        Err(message) => {
             journal.mark_failed(op.id, &message)?;
             report.failed.push((source.clone(), message));
         }

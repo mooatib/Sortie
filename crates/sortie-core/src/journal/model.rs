@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use super::JournalError;
 use crate::hash::QuickHash;
+use crate::plan::OpKind;
 
 macro_rules! text_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -50,8 +51,18 @@ text_enum!(OpState {
 
 text_enum!(JournalKind {
     Copy => "copy",
+    Move => "move",
     Mkdir => "mkdir",
 });
+
+impl From<OpKind> for JournalKind {
+    fn from(kind: OpKind) -> Self {
+        match kind {
+            OpKind::Copy => Self::Copy,
+            OpKind::Move => Self::Move,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalOp {

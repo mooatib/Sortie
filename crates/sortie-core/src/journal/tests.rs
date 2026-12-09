@@ -64,7 +64,14 @@ impl Setup {
     }
 
     fn run(&self, plan: &OperationPlan) -> RunReport {
-        execute(plan, &self.conn, &CancelFlag::new(), &mut |_| {}).expect("execute")
+        execute(
+            plan,
+            &self.conn,
+            &self.trash,
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .expect("execute")
     }
 }
 
@@ -99,9 +106,13 @@ fn copy_happy_path_creates_folders_and_records_everything() {
         vec![folder.clone()],
     );
     let mut seen = Vec::new();
-    let report = execute(&plan, &setup.conn, &CancelFlag::new(), &mut |p| {
-        seen.push(p)
-    })
+    let report = execute(
+        &plan,
+        &setup.conn,
+        &setup.trash,
+        &CancelFlag::new(),
+        &mut |p| seen.push(p),
+    )
     .expect("execute");
     assert_eq!(report.done, 2);
     assert!(report.failed.is_empty());
@@ -154,7 +165,7 @@ fn cancel_mid_run_keeps_copies_and_undo_removes_them() {
     let plan = plan_of(ops, vec![]);
     let cancel = CancelFlag::new();
     let flag = cancel.clone();
-    let report = execute(&plan, &setup.conn, &cancel, &mut |p| {
+    let report = execute(&plan, &setup.conn, &setup.trash, &cancel, &mut |p| {
         if p.finished == 2 {
             flag.cancel();
         }
@@ -369,21 +380,255 @@ fn unreadable_source_is_a_per_file_error() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).expect("chmod back");
 }
 
+fn move_op(source: &Path, destination: &Path) -> PlannedOp {
+    PlannedOp {
+        kind: OpKind::Move,
+        ..copy_op(source, destination)
+    }
+}
+
 #[test]
-fn a_plan_with_a_move_is_refused_before_anything_is_written() {
+fn a_move_renames_the_file_and_undo_puts_it_back() {
     let setup = Setup::new();
     let a = setup.source("a.jpg", b"alpha");
-    let mut op = copy_op(&a, &setup.out("a.jpg"));
-    op.kind = OpKind::Move;
-    let plan = plan_of(vec![op], vec![]);
-    let result = execute(&plan, &setup.conn, &CancelFlag::new(), &mut |_| {});
-    assert!(matches!(result, Err(RunError::MoveNotSupported)));
-    let runs: i64 = setup
+    let folder = setup.out("2024");
+    let plan = plan_of(
+        vec![move_op(&a, &folder.join("a.jpg"))],
+        vec![folder.clone()],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.done, 1);
+    assert!(report.failed.is_empty());
+    assert!(!a.exists());
+    assert_eq!(fs::read(folder.join("a.jpg")).expect("moved"), b"alpha");
+    let journal = Journal::new(&setup.conn);
+    let ops = journal.ops_of(report.run_id).expect("ops");
+    assert_eq!(ops[1].kind, JournalKind::Move);
+    assert_eq!(ops[1].state, OpState::Done);
+    let kind: String = setup
         .conn
-        .query_row("SELECT COUNT(*) FROM runs", [], |r| r.get(0))
-        .expect("count");
-    assert_eq!(runs, 0);
+        .query_row("SELECT kind FROM runs", [], |r| r.get(0))
+        .expect("kind");
+    assert_eq!(kind, "move");
+
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 2);
+    assert!(undo.problems.is_empty());
+    assert_eq!(fs::read(&a).expect("restored"), b"alpha");
+    assert!(!folder.exists());
+    assert_eq!(
+        journal.run_state(report.run_id).expect("s"),
+        Some(RunState::Undone)
+    );
+}
+
+#[test]
+fn organize_in_place_moves_inside_the_source_folder_and_undoes() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let b = setup.source("b.jpg", b"beta");
+    let folder = setup.dir.path().join("src").join("sorted");
+    let plan = plan_of(
+        vec![
+            move_op(&a, &folder.join("a.jpg")),
+            move_op(&b, &folder.join("b.jpg")),
+        ],
+        vec![folder.clone()],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.done, 2);
+    assert!(folder.join("a.jpg").exists() && folder.join("b.jpg").exists());
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert!(a.exists() && b.exists());
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_move_never_overwrites_an_existing_destination() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"new content");
+    let target = setup.out("a.jpg");
+    fs::write(&target, b"precious").expect("existing");
+    let report = setup.run(&plan_of(vec![move_op(&a, &target)], vec![]));
+    assert_eq!(report.done, 0);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(fs::read(&target).expect("read"), b"precious");
+    assert_eq!(fs::read(&a).expect("source"), b"new content");
+}
+
+#[test]
+fn a_move_of_a_vanished_source_is_a_per_file_error() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let gone = setup.dir.path().join("src").join("gone.jpg");
+    let plan = plan_of(
+        vec![
+            move_op(&gone, &setup.out("gone.jpg")),
+            move_op(&a, &setup.out("a.jpg")),
+        ],
+        vec![],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.done, 1);
+    assert_eq!(report.failed.len(), 1);
+}
+
+#[test]
+fn undo_of_a_move_refuses_when_the_original_location_is_occupied() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let report = setup.run(&plan_of(vec![move_op(&a, &setup.out("a.jpg"))], vec![]));
+    fs::write(&a, b"someone else").expect("occupy");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 0);
+    assert_eq!(undo.problems.len(), 1);
+    assert!(undo.problems[0].1.contains("occupied"));
+    assert_eq!(fs::read(&a).expect("kept"), b"someone else");
+    assert_eq!(fs::read(setup.out("a.jpg")).expect("kept"), b"alpha");
+    assert_eq!(
+        Journal::new(&setup.conn)
+            .run_state(report.run_id)
+            .expect("s"),
+        Some(RunState::PartlyUndone)
+    );
+}
+
+#[test]
+fn undo_of_a_move_reports_a_file_that_is_no_longer_there() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let report = setup.run(&plan_of(vec![move_op(&a, &setup.out("a.jpg"))], vec![]));
+    fs::remove_file(setup.out("a.jpg")).expect("remove");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.problems.len(), 1);
+    assert!(!a.exists());
+}
+
+fn crossing(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::CrossesDevices.into())
+}
+
+#[test]
+fn a_move_across_devices_copies_verifies_and_trashes_the_original() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let outcome = mv::move_with(&a, &target, &setup.trash, &crossing).expect("move");
+    assert!(outcome.across_devices);
+    assert_eq!(outcome.size, 5);
+    assert_eq!(fs::read(&target).expect("copy"), b"alpha");
+    assert!(!a.exists());
+    assert_eq!(setup.trash.trashed.borrow().as_slice(), [a]);
+}
+
+#[test]
+fn a_cross_device_move_leaves_only_the_original_when_the_trash_fails() {
+    struct BrokenTrash;
+    impl Trash for BrokenTrash {
+        fn trash(&self, _: &Path) -> Result<(), TrashError> {
+            Err(TrashError("no trash here".to_string()))
+        }
+    }
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let result = mv::move_with(&a, &target, &BrokenTrash, &crossing);
+    assert!(matches!(result, Err(MoveError::OriginalKept(_))));
+    assert!(a.exists() && !target.exists());
+}
+
+#[test]
+fn a_cross_device_move_never_overwrites() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    fs::write(&target, b"precious").expect("existing");
+    let result = mv::move_with(&a, &target, &setup.trash, &crossing);
+    assert!(matches!(result, Err(MoveError::DestinationExists)));
+    assert_eq!(fs::read(&target).expect("read"), b"precious");
     assert!(a.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_is_not_moved_across_devices() {
+    let setup = Setup::new();
+    let real = setup.source("real.jpg", b"alpha");
+    let link = setup.dir.path().join("src").join("link.jpg");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let result = mv::move_with(&link, &setup.out("link.jpg"), &setup.trash, &crossing);
+    assert!(matches!(result, Err(MoveError::LinkAcrossDevices)));
+    assert!(link.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_handles_non_utf8_names_and_undoes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let setup = Setup::new();
+    let name = OsStr::from_bytes(b"caf\xe9.jpg");
+    let a = setup.source("placeholder.jpg", b"alpha");
+    let odd = a.with_file_name(name);
+    fs::rename(&a, &odd).expect("rename");
+    let target = setup.out("caf\u{e9}.jpg");
+    let report = setup.run(&plan_of(vec![move_op(&odd, &target)], vec![]));
+    assert_eq!(report.done, 1);
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert!(odd.exists());
+}
+
+fn interrupted_move(setup: &Setup, source: &Path, destination: &Path) -> i64 {
+    let plan = plan_of(vec![move_op(source, destination)], vec![]);
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    let ops = journal.ops_of(run_id).expect("ops");
+    journal.mark_started(ops[0].id).expect("started");
+    run_id
+}
+
+#[test]
+fn recovery_completes_a_move_that_only_exists_at_the_destination() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let run_id = interrupted_move(&setup, &a, &target);
+    fs::rename(&a, &target).expect("rename");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.completed, 1);
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Done);
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert!(a.exists());
+}
+
+#[test]
+fn recovery_fails_a_move_that_never_happened_and_deletes_nothing() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let run_id = interrupted_move(&setup, &a, &setup.out("a.jpg"));
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.failed, 1);
+    assert!(a.exists());
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
+}
+
+#[test]
+fn recovery_keeps_both_files_when_a_move_left_them_in_two_places() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let run_id = interrupted_move(&setup, &a, &target);
+    fs::write(&target, b"alp").expect("partial");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.failed, 1);
+    assert!(a.exists() && target.exists());
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
 }
 
 fn interrupted_run(setup: &Setup, source: &Path, destination: &Path) -> i64 {
@@ -532,7 +777,19 @@ fn a_source_less_op_is_reported_as_failed() {
         failed: Vec::new(),
         cancelled: false,
     };
-    run::copy_one(&journal, &ops[0], &mut report).expect("copy_one");
+    run::transfer_one(&journal, &setup.trash, &ops[0], &mut report).expect("transfer_one");
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.failed[0].0, setup.out("a.jpg"));
+}
+
+#[test]
+fn the_default_move_never_replaces_an_existing_file() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    fs::write(&target, b"precious").expect("existing");
+    let result = move_file(&a, &target, &setup.trash);
+    assert!(matches!(result, Err(MoveError::DestinationExists)));
+    assert_eq!(fs::read(&target).expect("read"), b"precious");
+    assert!(a.exists());
 }

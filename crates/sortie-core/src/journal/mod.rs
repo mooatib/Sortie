@@ -1,5 +1,6 @@
 mod copy;
 mod model;
+mod mv;
 mod recover;
 mod run;
 #[cfg(test)]
@@ -17,6 +18,7 @@ use crate::plan::OperationPlan;
 
 pub use copy::{CopyError, CopyOutcome, copy_file, hash_file};
 pub use model::{JournalKind, JournalOp, OpState, RunState};
+pub use mv::{MoveError, MoveOutcome, move_file};
 pub use recover::{RecoverError, RecoverReport, recover_interrupted};
 pub use run::{CancelFlag, Progress, RunError, RunReport, execute};
 pub use trash::{OsTrash, Trash, TrashError};
@@ -45,9 +47,14 @@ impl<'a> Journal<'a> {
             .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
             .unwrap_or(0);
         let tx = self.conn.unchecked_transaction()?;
+        let run_kind = if plan.move_count() > 0 {
+            JournalKind::Move
+        } else {
+            JournalKind::Copy
+        };
         tx.execute(
-            "INSERT INTO runs (kind, created_ns, state) VALUES ('copy', ?1, ?2)",
-            params![created_ns, RunState::Running.as_str()],
+            "INSERT INTO runs (kind, created_ns, state) VALUES (?1, ?2, ?3)",
+            params![run_kind.as_str(), created_ns, RunState::Running.as_str()],
         )?;
         let run_id = tx.last_insert_rowid();
         let mut seq: i64 = 0;
@@ -71,7 +78,7 @@ impl<'a> Journal<'a> {
                 insert.execute(params![
                     run_id,
                     seq,
-                    JournalKind::Copy.as_str(),
+                    JournalKind::from(op.kind).as_str(),
                     encode_path(&op.source),
                     encode_path(&op.destination),
                     OpState::Planned.as_str(),
