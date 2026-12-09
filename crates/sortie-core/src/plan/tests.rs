@@ -1,0 +1,559 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::file_entry::{FileEntry, FileKind};
+use crate::session::FileState;
+
+fn write(path: &Path) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, b"x").unwrap();
+}
+
+fn item(path: &Path, date: Option<CivilDate>, tags: &[&str]) -> PlanItem {
+    PlanItem {
+        path: path.to_path_buf(),
+        date,
+        tags: TagSet::from_names(tags.iter().map(|t| t.to_string())),
+    }
+}
+
+fn day() -> Option<CivilDate> {
+    CivilDate::new(2024, 3, 9)
+}
+
+fn settings(strategy: Strategy, target: Option<&Path>, pattern: &str) -> OutputSettings {
+    OutputSettings {
+        strategy,
+        target: target.map(Path::to_path_buf),
+        pattern: FolderPattern::parse(pattern).unwrap(),
+    }
+}
+
+/// A fresh source folder with the named files, and an empty target folder.
+fn setup(names: &[&str]) -> (TempDir, PathBuf, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    let dst = tmp.path().join("dst");
+    fs::create_dir_all(&dst).unwrap();
+    for name in names {
+        write(&src.join(name));
+    }
+    (tmp, src, dst)
+}
+
+#[test]
+fn copy_plans_into_pattern_folders() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &["Paris"])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}/{month}-{day} {tag}"),
+    )
+    .unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    let op = &plan.operations[0];
+    assert_eq!(op.kind, OpKind::Copy);
+    assert_eq!(op.source, src.join("a.jpg"));
+    assert_eq!(
+        op.destination,
+        dst.join("2024").join("03-09 Paris").join("a.jpg")
+    );
+    assert!(!op.collision_suffixed);
+    assert_eq!(
+        plan.dirs_to_create,
+        vec![dst.join("2024"), dst.join("2024").join("03-09 Paris")]
+    );
+    assert_eq!(
+        (plan.copy_count(), plan.move_count(), plan.collision_count()),
+        (1, 0, 0)
+    );
+}
+
+#[test]
+fn planning_writes_nothing() {
+    let (t, src, dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Move, Some(&dst), "{year}"),
+    )
+    .unwrap();
+    assert!(!dst.join("2024").exists());
+    assert!(src.join("a.jpg").exists());
+    assert_eq!(fs::read_dir(&dst).unwrap().count(), 0);
+    drop(t);
+}
+
+#[test]
+fn move_plans_moves() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[0].kind, OpKind::Move);
+    assert_eq!(plan.operations[0].destination, dst.join("a.jpg"));
+    assert!(plan.dirs_to_create.is_empty());
+    assert_eq!(plan.move_count(), 1);
+}
+
+#[test]
+fn copy_and_move_need_a_target() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    for strategy in [Strategy::Copy, Strategy::Move] {
+        assert_eq!(
+            build_plan(&items, &src, &settings(strategy, None, "{year}")),
+            Err(PlanError::NoTarget)
+        );
+    }
+}
+
+#[test]
+fn default_strategy_is_copy() {
+    assert_eq!(Strategy::default(), Strategy::Copy);
+    assert_eq!(OutputSettings::default().strategy, Strategy::Copy);
+}
+
+#[test]
+fn organize_in_place_moves_inside_the_root_and_ignores_target() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &["x"])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::OrganizeInPlace, Some(&dst), "{year}"),
+    )
+    .unwrap();
+    let op = &plan.operations[0];
+    assert_eq!(op.kind, OpKind::Move);
+    assert_eq!(op.destination, src.join("2024").join("a.jpg"));
+}
+
+#[test]
+fn organize_in_place_works_without_a_target() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert_eq!(plan.operations.len(), 1);
+}
+
+#[test]
+fn file_already_in_place_is_skipped() {
+    let (_t, src, _dst) = setup(&[]);
+    write(&src.join("2024").join("a.jpg"));
+    let items = [item(&src.join("2024").join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert!(plan.operations.is_empty());
+    assert_eq!(plan.skipped.len(), 1);
+    assert_eq!(plan.skipped[0].reason, SkipReason::AlreadyAtDestination);
+}
+
+#[test]
+fn copy_onto_itself_is_skipped_not_suffixed() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&src), "")).unwrap();
+    assert!(plan.operations.is_empty());
+    assert_eq!(plan.skipped[0].reason, SkipReason::AlreadyAtDestination);
+}
+
+#[test]
+fn vanished_source_is_skipped() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [
+        item(&src.join("gone.jpg"), day(), &[]),
+        item(&src.join("a.jpg"), day(), &[]),
+    ];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    assert_eq!(plan.skipped[0].source, src.join("gone.jpg"));
+    assert_eq!(plan.skipped[0].reason, SkipReason::SourceVanished);
+}
+
+#[test]
+fn collision_with_existing_file_gets_a_suffix() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("a.jpg"));
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[0].destination, dst.join("a (2).jpg"));
+    assert!(plan.operations[0].collision_suffixed);
+    assert_eq!(plan.collision_count(), 1);
+}
+
+#[test]
+fn suffix_skips_numbers_that_are_taken() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("a.jpg"));
+    write(&dst.join("a (2).jpg"));
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[0].destination, dst.join("a (3).jpg"));
+}
+
+#[test]
+fn collisions_inside_the_plan_are_resolved_in_input_order() {
+    let (_t, src, dst) = setup(&[]);
+    write(&src.join("one").join("a.jpg"));
+    write(&src.join("two").join("a.jpg"));
+    write(&src.join("three").join("a.jpg"));
+    let items = [
+        item(&src.join("one").join("a.jpg"), day(), &[]),
+        item(&src.join("two").join("a.jpg"), day(), &[]),
+        item(&src.join("three").join("a.jpg"), day(), &[]),
+    ];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    let names: Vec<_> = plan
+        .operations
+        .iter()
+        .map(|op| op.destination.clone())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            dst.join("a.jpg"),
+            dst.join("a (2).jpg"),
+            dst.join("a (3).jpg")
+        ]
+    );
+    assert_eq!(plan.collision_count(), 2);
+}
+
+#[test]
+fn collisions_ignore_case() {
+    let (_t, src, dst) = setup(&[]);
+    write(&src.join("one").join("A.JPG"));
+    write(&src.join("two").join("a.jpg"));
+    let items = [
+        item(&src.join("one").join("A.JPG"), day(), &[]),
+        item(&src.join("two").join("a.jpg"), day(), &[]),
+    ];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[0].destination, dst.join("A.JPG"));
+    assert_eq!(plan.operations[1].destination, dst.join("a (2).jpg"));
+}
+
+#[test]
+fn names_without_extension_or_with_leading_dot_are_suffixed_sensibly() {
+    let (_t, src, dst) = setup(&[]);
+    write(&src.join("one").join("README"));
+    write(&src.join("two").join("README"));
+    write(&src.join("one").join(".hidden"));
+    write(&src.join("two").join(".hidden"));
+    let items = [
+        item(&src.join("one").join("README"), day(), &[]),
+        item(&src.join("two").join("README"), day(), &[]),
+        item(&src.join("one").join(".hidden"), day(), &[]),
+        item(&src.join("two").join(".hidden"), day(), &[]),
+    ];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[1].destination, dst.join("README (2)"));
+    assert_eq!(plan.operations[3].destination, dst.join(".hidden (2)"));
+}
+
+#[test]
+fn a_planned_file_never_overwrites_the_source_of_another_item() {
+    // Organize in place: b.jpg is planned into 2024/, where a different a.jpg already lives.
+    let (_t, src, _dst) = setup(&[]);
+    write(&src.join("2024").join("a.jpg"));
+    write(&src.join("a.jpg"));
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.operations[0].destination,
+        src.join("2024").join("a (2).jpg")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_symlink_at_the_destination_counts_as_taken() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    std::os::unix::fs::symlink(dst.join("nowhere"), dst.join("a.jpg")).unwrap();
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.operations[0].destination, dst.join("a (2).jpg"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_to_a_folder_is_a_valid_destination_parent() {
+    let (t, src, dst) = setup(&["a.jpg"]);
+    let real = t.path().join("real");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, dst.join("2024")).unwrap();
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}"),
+    )
+    .unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    assert!(plan.dirs_to_create.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_symlink_in_place_of_a_folder_skips_the_file() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    std::os::unix::fs::symlink(dst.join("nowhere"), dst.join("2024")).unwrap();
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}"),
+    )
+    .unwrap();
+    assert!(plan.operations.is_empty());
+    assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_names_survive_and_are_suffixed() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let (_t, src, dst) = setup(&[]);
+    let name = OsString::from_vec(b"caf\xe9.jpg".to_vec());
+    write(&src.join(&name));
+    write(&dst.join(&name));
+    let items = [item(&src.join(&name), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    let dest = &plan.operations[0].destination;
+    assert_eq!(dest.file_name().unwrap().as_bytes(), b"caf\xe9 (2).jpg");
+}
+
+#[test]
+fn parent_that_is_a_file_skips_the_item() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("2024"));
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}/{tag}"),
+    )
+    .unwrap();
+    assert!(plan.operations.is_empty());
+    assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
+}
+
+#[test]
+fn deeper_ancestor_that_is_a_file_skips_the_item() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("2024").join("untagged"));
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}/{tag}/{day}"),
+    )
+    .unwrap();
+    assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
+}
+
+/// With pattern `{tag}/{tag}`, a tag of "." renders to nothing, so one plan can hold a file
+/// at `dst/untagged` and another file that needs `dst/untagged` as a folder.
+fn conflict_items(src: &Path) -> (PlanItem, PlanItem) {
+    write(&src.join("untagged"));
+    write(&src.join("b.jpg"));
+    (
+        item(&src.join("untagged"), day(), &["."]),
+        item(&src.join("b.jpg"), day(), &[]),
+    )
+}
+
+#[test]
+fn a_planned_file_blocks_a_later_item_that_needs_that_folder() {
+    let (_t, src, dst) = setup(&[]);
+    let (file, needs_dir) = conflict_items(&src);
+    let s = settings(Strategy::Copy, Some(&dst), "{tag}/{tag}");
+    let plan = build_plan(&[file, needs_dir], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    assert_eq!(plan.operations[0].destination, dst.join("untagged"));
+    assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
+}
+
+#[test]
+fn a_planned_folder_blocks_a_later_file_with_that_name() {
+    let (_t, src, dst) = setup(&[]);
+    let (file, needs_dir) = conflict_items(&src);
+    let s = settings(Strategy::Copy, Some(&dst), "{tag}/{tag}");
+    let plan = build_plan(&[needs_dir, file], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 2);
+    assert_eq!(plan.operations[1].destination, dst.join("untagged (2)"));
+    assert!(plan.operations[1].collision_suffixed);
+}
+
+#[test]
+fn shared_folders_are_created_once() {
+    let (_t, src, dst) = setup(&["a.jpg", "b.jpg"]);
+    let items = [
+        item(&src.join("a.jpg"), day(), &["x"]),
+        item(&src.join("b.jpg"), day(), &["x"]),
+    ];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}/{tag}"),
+    )
+    .unwrap();
+    assert_eq!(plan.dirs_to_create.len(), 2);
+    assert_eq!(plan.operations.len(), 2);
+}
+
+#[test]
+fn only_missing_folders_are_listed() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    fs::create_dir_all(dst.join("2024")).unwrap();
+    let items = [item(&src.join("a.jpg"), day(), &["x"])];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}/{tag}"),
+    )
+    .unwrap();
+    assert_eq!(plan.dirs_to_create, vec![dst.join("2024").join("x")]);
+}
+
+#[test]
+fn missing_target_folder_is_planned_for_creation() {
+    let (t, src, _dst) = setup(&["a.jpg"]);
+    let target = t.path().join("new").join("target");
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &src, &settings(Strategy::Copy, Some(&target), "")).unwrap();
+    assert_eq!(
+        plan.dirs_to_create,
+        vec![t.path().join("new"), target.clone()]
+    );
+    assert_eq!(plan.operations[0].destination, target.join("a.jpg"));
+}
+
+#[test]
+fn plan_is_deterministic() {
+    let (_t, src, dst) = setup(&["a.jpg", "b.jpg", "c.jpg"]);
+    write(&dst.join("b.jpg"));
+    let items: Vec<_> = ["c.jpg", "a.jpg", "b.jpg"]
+        .iter()
+        .map(|n| item(&src.join(n), day(), &["t"]))
+        .collect();
+    let s = settings(Strategy::Copy, Some(&dst), "");
+    assert_eq!(build_plan(&items, &src, &s), build_plan(&items, &src, &s));
+    let plan = build_plan(&items, &src, &s).unwrap();
+    let order: Vec<_> = plan.operations.iter().map(|o| o.source.clone()).collect();
+    assert_eq!(
+        order,
+        items.iter().map(|i| i.path.clone()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn path_without_a_file_name_is_skipped() {
+    let (_t, _src, dst) = setup(&[]);
+    let items = [item(Path::new("/"), day(), &[])];
+    let plan = build_plan(&items, &dst, &settings(Strategy::Copy, Some(&dst), "")).unwrap();
+    assert_eq!(plan.skipped[0].reason, SkipReason::NoFileName);
+}
+
+#[test]
+fn skipped_item_leaves_no_claims_behind() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("2024"));
+    let items = [
+        item(&src.join("gone.jpg"), day(), &[]),
+        item(&src.join("a.jpg"), None, &[]),
+    ];
+    let plan = build_plan(
+        &items,
+        &src,
+        &settings(Strategy::Copy, Some(&dst), "{year}"),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.operations[0].destination,
+        dst.join("unknown").join("a.jpg")
+    );
+}
+
+fn row(path: &Path, decision: Decision, tag: &str) -> Row {
+    let entry = FileEntry {
+        path: path.to_path_buf(),
+        size: 1,
+        modified: None,
+        created: None,
+        kind: FileKind::Image,
+    };
+    let mut tags = TagSet::new();
+    if !tag.is_empty() {
+        tags.insert(tag).unwrap();
+    }
+    Row::new(
+        entry,
+        FileState {
+            decision,
+            tags,
+            ..FileState::default()
+        },
+    )
+}
+
+#[test]
+fn keep_items_takes_only_kept_rows_in_order() {
+    let rows = [
+        row(Path::new("/a"), Decision::Keep, "x"),
+        row(Path::new("/b"), Decision::Reject, ""),
+        row(Path::new("/c"), Decision::Undecided, ""),
+        row(Path::new("/d"), Decision::Keep, ""),
+    ];
+    let items = keep_items(&rows, |_| day());
+    let paths: Vec<_> = items.iter().map(|i| i.path.clone()).collect();
+    assert_eq!(paths, vec![PathBuf::from("/a"), PathBuf::from("/d")]);
+    assert_eq!(items[0].date, day());
+    assert!(items[0].tags.contains("x"));
+}
+
+#[test]
+fn items_at_follows_the_given_indices_and_skips_bad_ones() {
+    let rows = [
+        row(Path::new("/a"), Decision::Undecided, ""),
+        row(Path::new("/b"), Decision::Undecided, ""),
+    ];
+    let items = items_at(&rows, &[1, 9, 0], |_| None);
+    let paths: Vec<_> = items.iter().map(|i| i.path.clone()).collect();
+    assert_eq!(paths, vec![PathBuf::from("/b"), PathBuf::from("/a")]);
+}
+
+#[test]
+fn skip_reasons_have_readable_text() {
+    assert_eq!(
+        SkipReason::SourceVanished.to_string(),
+        "the source file is gone"
+    );
+    assert!(
+        SkipReason::Unreadable("denied".into())
+            .to_string()
+            .contains("denied")
+    );
+}
