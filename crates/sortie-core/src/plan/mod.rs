@@ -21,12 +21,26 @@ pub enum Strategy {
     OrganizeInPlace,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputSettings {
     pub strategy: Strategy,
     pub target: Option<PathBuf>,
     pub pattern: FolderPattern,
+    pub move_rejected: bool,
 }
+
+impl Default for OutputSettings {
+    fn default() -> Self {
+        Self {
+            strategy: Strategy::default(),
+            target: None,
+            pattern: FolderPattern::default(),
+            move_rejected: true,
+        }
+    }
+}
+
+pub const REJECTED_DIR: &str = "_rejected";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
@@ -51,6 +65,16 @@ pub fn keep_items(
 ) -> Vec<PlanItem> {
     rows.iter()
         .filter(|row| row.decision == Decision::Keep)
+        .map(|row| PlanItem::from_row(row, date_of(row)))
+        .collect()
+}
+
+pub fn reject_items(
+    rows: &[Row],
+    mut date_of: impl FnMut(&Row) -> Option<CivilDate>,
+) -> Vec<PlanItem> {
+    rows.iter()
+        .filter(|row| row.decision == Decision::Reject)
         .map(|row| PlanItem::from_row(row, date_of(row)))
         .collect()
 }
@@ -137,6 +161,7 @@ impl OperationPlan {
 
 pub fn build_plan(
     items: &[PlanItem],
+    rejects: &[PlanItem],
     root: &Path,
     settings: &OutputSettings,
 ) -> Result<OperationPlan, PlanError> {
@@ -154,29 +179,47 @@ pub fn build_plan(
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();
     for item in items {
-        match plan_one(
-            item,
-            base,
-            kind,
-            settings,
-            &mut claims,
-            &mut plan.dirs_to_create,
-        ) {
-            Ok(op) => plan.operations.push(op),
-            Err(reason) => plan.skipped.push(Skipped {
-                source: item.path.clone(),
-                reason,
-            }),
+        let rel = settings.pattern.render(&PatternInput {
+            date: item.date,
+            tags: &item.tags,
+        });
+        plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
+    }
+    if settings.move_rejected {
+        let rejected_dir = root.join(REJECTED_DIR);
+        for item in rejects {
+            plan_into(
+                &mut plan,
+                &mut claims,
+                item,
+                rejected_dir.clone(),
+                OpKind::Move,
+            );
         }
     }
     Ok(plan)
 }
 
+fn plan_into(
+    plan: &mut OperationPlan,
+    claims: &mut collide::Claims,
+    item: &PlanItem,
+    dest_dir: PathBuf,
+    kind: OpKind,
+) {
+    match plan_one(item, &dest_dir, kind, claims, &mut plan.dirs_to_create) {
+        Ok(op) => plan.operations.push(op),
+        Err(reason) => plan.skipped.push(Skipped {
+            source: item.path.clone(),
+            reason,
+        }),
+    }
+}
+
 fn plan_one(
     item: &PlanItem,
-    base: &Path,
+    dest_dir: &Path,
     kind: OpKind,
-    settings: &OutputSettings,
     claims: &mut collide::Claims,
     dirs: &mut Vec<PathBuf>,
 ) -> Result<PlannedOp, SkipReason> {
@@ -186,16 +229,11 @@ fn plan_one(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(SkipReason::SourceVanished),
         Err(e) => return Err(SkipReason::Unreadable(e.to_string())),
     }
-    let rel = settings.pattern.render(&PatternInput {
-        date: item.date,
-        tags: &item.tags,
-    });
-    let dest_dir = base.join(rel);
     if is_same_file(&dest_dir.join(file_name), &item.path) {
         return Err(SkipReason::AlreadyAtDestination);
     }
-    let missing = collide::missing_dirs(&dest_dir, claims)?;
-    let (destination, suffixed) = collide::free_name(&dest_dir, file_name, claims)?;
+    let missing = collide::missing_dirs(dest_dir, claims)?;
+    let (destination, suffixed) = collide::free_name(dest_dir, file_name, claims)?;
     for dir in missing {
         claims.dirs.insert(collide::key(&dir));
         dirs.push(dir);
