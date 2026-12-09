@@ -4,7 +4,7 @@ use std::io;
 use rusqlite::Connection;
 
 use super::copy::hash_file;
-use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState, Trash};
+use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RecoverReport {
@@ -18,15 +18,12 @@ pub enum RecoverError {
     Journal(#[from] JournalError),
 }
 
-pub fn recover_interrupted(
-    conn: &Connection,
-    trash: &dyn Trash,
-) -> Result<RecoverReport, RecoverError> {
+pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverError> {
     let journal = Journal::new(conn);
     let mut report = RecoverReport::default();
     for op in journal.ops_in_state(OpState::Started)? {
         let completed = match op.kind {
-            JournalKind::Copy => recover_copy(&journal, &op, trash)?,
+            JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Mkdir => recover_mkdir(&journal, &op)?,
         };
         if completed {
@@ -51,11 +48,7 @@ fn recover_mkdir(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalE
     }
 }
 
-fn recover_copy(
-    journal: &Journal<'_>,
-    op: &JournalOp,
-    trash: &dyn Trash,
-) -> Result<bool, JournalError> {
+fn recover_copy(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {
     match fs::symlink_metadata(&op.destination) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             journal.mark_failed(op.id, "interrupted before the copy was written")?;
@@ -65,16 +58,17 @@ fn recover_copy(
     }
     let destination = hash_file(&op.destination).ok();
     let source = op.source.as_deref().and_then(|path| hash_file(path).ok());
-    if let (Some((size, hash)), Some(source_fingerprint)) = (destination, source)
-        && (size, hash) == source_fingerprint
-    {
-        journal.mark_done(op.id, size, &hash)?;
-        return Ok(true);
+    match (destination, source) {
+        (Some((size, hash)), Some(source_fingerprint)) if (size, hash) == source_fingerprint => {
+            journal.mark_done(op.id, size, &hash)?;
+            Ok(true)
+        }
+        _ => {
+            journal.mark_failed(
+                op.id,
+                "interrupted: the file at the destination could not be verified and was left in place",
+            )?;
+            Ok(false)
+        }
     }
-    let message = match trash.trash(&op.destination) {
-        Ok(()) => "interrupted: the partial copy was sent to the trash".to_string(),
-        Err(err) => format!("interrupted: the partial copy could not be trashed: {err}"),
-    };
-    journal.mark_failed(op.id, &message)?;
-    Ok(false)
 }

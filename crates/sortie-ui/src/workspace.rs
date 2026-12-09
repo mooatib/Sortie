@@ -6,11 +6,11 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
+use sortie_core::recover_interrupted;
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, scan,
 };
-use sortie_core::{OsTrash, recover_interrupted};
 
 use crate::actions::{
     ClearLabel, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel, FocusTagInput,
@@ -84,9 +84,7 @@ impl SortieWindow {
             cx.background_spawn(async move {
                 let recovered = db::open(&path)
                     .map_err(|err| err.to_string())
-                    .and_then(|conn| {
-                        recover_interrupted(&conn, &OsTrash).map_err(|err| err.to_string())
-                    });
+                    .and_then(|conn| recover_interrupted(&conn).map_err(|err| err.to_string()));
                 if let Err(message) = recovered {
                     eprintln!("could not recover interrupted runs: {message}");
                 }

@@ -347,7 +347,7 @@ fn recovery_marks_a_started_op_with_no_destination_failed() {
     let setup = Setup::new();
     let a = setup.source("a.jpg", b"alpha");
     let run_id = interrupted_run(&setup, &a, &setup.out("a.jpg"));
-    let report = recover_interrupted(&setup.conn, &setup.trash).expect("recover");
+    let report = recover_interrupted(&setup.conn).expect("recover");
     assert_eq!(
         report,
         RecoverReport {
@@ -373,7 +373,7 @@ fn recovery_completes_a_started_op_whose_copy_is_intact() {
     let destination = setup.out("a.jpg");
     fs::write(&destination, b"alpha").expect("complete copy");
     let run_id = interrupted_run(&setup, &a, &destination);
-    let report = recover_interrupted(&setup.conn, &setup.trash).expect("recover");
+    let report = recover_interrupted(&setup.conn).expect("recover");
     assert_eq!(
         report,
         RecoverReport {
@@ -391,13 +391,13 @@ fn recovery_completes_a_started_op_whose_copy_is_intact() {
 }
 
 #[test]
-fn recovery_trashes_a_partial_destination() {
+fn recovery_leaves_a_mismatched_destination_untouched() {
     let setup = Setup::new();
     let a = setup.source("a.jpg", b"alpha beta gamma");
     let destination = setup.out("a.jpg");
     fs::write(&destination, b"alpha").expect("partial copy");
     let run_id = interrupted_run(&setup, &a, &destination);
-    let report = recover_interrupted(&setup.conn, &setup.trash).expect("recover");
+    let report = recover_interrupted(&setup.conn).expect("recover");
     assert_eq!(
         report,
         RecoverReport {
@@ -405,9 +405,25 @@ fn recovery_trashes_a_partial_destination() {
             failed: 1
         }
     );
-    assert!(!destination.exists());
-    assert_eq!(setup.trash.trashed.borrow().as_slice(), [destination]);
+    assert_eq!(fs::read(&destination).expect("kept"), b"alpha");
+    assert!(setup.trash.trashed.borrow().is_empty());
     assert!(a.exists());
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
+    assert!(ops[0].error.is_some());
+}
+
+#[test]
+fn recovery_leaves_the_destination_when_the_source_is_gone() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let destination = setup.out("a.jpg");
+    fs::write(&destination, b"alpha").expect("copy");
+    let run_id = interrupted_run(&setup, &a, &destination);
+    fs::remove_file(&a).expect("remove source");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.failed, 1);
+    assert_eq!(fs::read(&destination).expect("kept"), b"alpha");
     let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
     assert_eq!(ops[0].state, OpState::Failed);
 }
