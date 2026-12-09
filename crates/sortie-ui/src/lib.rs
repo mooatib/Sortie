@@ -20,6 +20,23 @@ const OPEN_FOLDER_KEY: &str = "cmd-o";
 #[cfg(not(target_os = "macos"))]
 const OPEN_FOLDER_KEY: &str = "ctrl-o";
 
+/// A keystroke string with the platform's main modifier: `cmd-<key>` on macOS, `ctrl-<key>`
+/// elsewhere. `KeyBinding::new` does not understand `secondary-`, and needs a `&'static str`.
+#[cfg(target_os = "macos")]
+macro_rules! mod_key {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+/// A keystroke string with the platform's main modifier: `cmd-<key>` on macOS, `ctrl-<key>`
+/// elsewhere.
+#[cfg(not(target_os = "macos"))]
+macro_rules! mod_key {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+
 /// Context of the window's bindings. `!TagInput` keeps them from firing while the user types a
 /// tag: a digit or `p` typed there must be text, not a rating or a Keep.
 const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput";
@@ -38,7 +55,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-up", ExtendUp, context),
         KeyBinding::new("shift-right", ExtendNext, context),
         KeyBinding::new("shift-left", ExtendPrevious, context),
-        KeyBinding::new("secondary-a", SelectAll, context),
+        KeyBinding::new(mod_key!("a"), SelectAll, context),
         KeyBinding::new("g", ToggleGrid, context),
         KeyBinding::new("z", ZoomToActual, context),
         // 0 is "no stars" now, as in Lightroom, so "fit to panel" moved to F.
@@ -58,7 +75,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("7", SetLabelYellow, context),
         KeyBinding::new("8", SetLabelGreen, context),
         KeyBinding::new("9", SetLabelBlue, context),
-        KeyBinding::new("secondary-9", SetLabelPurple, context),
+        KeyBinding::new(mod_key!("9"), SetLabelPurple, context),
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
     ]);
@@ -75,11 +92,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", tag_input::Right, tag_context),
         KeyBinding::new("shift-left", tag_input::SelectLeft, tag_context),
         KeyBinding::new("shift-right", tag_input::SelectRight, tag_context),
-        KeyBinding::new("secondary-a", tag_input::SelectAll, tag_context),
+        KeyBinding::new(mod_key!("a"), tag_input::SelectAll, tag_context),
         KeyBinding::new("home", tag_input::Home, tag_context),
         KeyBinding::new("end", tag_input::End, tag_context),
-        KeyBinding::new("secondary-v", tag_input::Paste, tag_context),
-        KeyBinding::new("secondary-x", tag_input::Cut, tag_context),
-        KeyBinding::new("secondary-c", tag_input::Copy, tag_context),
+        KeyBinding::new(mod_key!("v"), tag_input::Paste, tag_context),
+        KeyBinding::new(mod_key!("x"), tag_input::Cut, tag_context),
+        KeyBinding::new(mod_key!("c"), tag_input::Copy, tag_context),
     ]);
 }
