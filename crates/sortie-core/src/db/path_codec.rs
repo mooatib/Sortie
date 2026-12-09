@@ -35,8 +35,10 @@ pub fn encode_path(path: &Path) -> Vec<u8> {
 pub fn decode_path(bytes: &[u8]) -> PathBuf {
     use std::os::windows::ffi::OsStringExt;
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     PathBuf::from(std::ffi::OsString::from_wide(&units))
 }
