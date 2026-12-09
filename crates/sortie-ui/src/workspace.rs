@@ -9,7 +9,7 @@ use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_cha
 use sortie_core::recover_interrupted;
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
-    SortOrder, keep_items, normalize_tag, read_metadata, scan,
+    SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
 };
 
 use crate::actions::{
@@ -148,11 +148,15 @@ impl SortieWindow {
         let (Some(root), None) = (self.folder.clone(), &self.process) else {
             return;
         };
-        let items = keep_items(self.list.read(cx).session().rows(), |row| {
+        let rows = self.list.read(cx).session().rows();
+        let items = keep_items(rows, |row| {
+            row.entry.modified.and_then(CivilDate::from_system_time)
+        });
+        let rejects = reject_items(rows, |row| {
             row.entry.modified.and_then(CivilDate::from_system_time)
         });
         let db_path = self.db_path.clone();
-        let panel = cx.new(|cx| ProcessPanel::new(root, items, db_path, cx));
+        let panel = cx.new(|cx| ProcessPanel::new(root, items, rejects, db_path, cx));
         cx.subscribe_in(
             &panel,
             window,

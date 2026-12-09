@@ -168,6 +168,6 @@ The MVP is the full cull-tag-process loop for photos in one folder; everything e
 - [x] Rejected files: a `_rejected` folder (decided Nov 29, 2026).
 - [x] Tech stack: Rust + GPUI (decided Nov 29, 2026).
 - [ ] Sidecar naming: `IMG_0001.xmp` or `IMG_0001.RAF.xmp` when a JPEG and a RAW share a base name.
-- [ ] Location of `_rejected`: inside the source folder or the target folder.
+- [x] Location of `_rejected`: directly inside the source folder, flat, whatever the output strategy (decided Dec 9, 2026).
 
 The build order is in `implementation-plan.md`.
