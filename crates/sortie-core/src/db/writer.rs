@@ -1,5 +1,3 @@
-//! Saves queued changes in one transaction. Runs on a background thread.
-
 use std::path::Path;
 
 use rusqlite::{Connection, Transaction, params};
@@ -11,12 +9,6 @@ use crate::hash::quick_hash;
 use crate::session::Change;
 use crate::tags::TagSet;
 
-/// Writes `changes` for the folder at `root` in one transaction. Either all land or none do.
-///
-/// Each change is a full snapshot of one file. If every part of it is at its default, the
-/// file's row is deleted (its tag links go with it). Otherwise the row is upserted, with a
-/// quick fingerprint so the file can be re-linked later if it is moved, and its tag links are
-/// replaced. Tags no file uses any more are removed at the end.
 pub fn write_changes(
     conn: &mut Connection,
     root: &Path,
@@ -25,11 +17,9 @@ pub fn write_changes(
     let tx = conn.transaction()?;
     let folder = folder_id(&tx, root)?;
     for change in changes {
-        // Changes come from a session for this root, so the prefix always strips.
         let rel = change.path.strip_prefix(root).unwrap_or(&change.path);
         let rel_bytes = encode_path(rel);
         if change.state.is_default() {
-            // `ON DELETE CASCADE` removes the file's rows in `file_tags`.
             tx.execute(
                 "DELETE FROM files WHERE folder_id = ?1 AND rel_path = ?2",
                 params![folder, rel_bytes],
@@ -65,7 +55,6 @@ pub fn write_changes(
             replace_tags(&tx, file_id, &change.state.tags)?;
         }
     }
-    // Orphan tags are pruned, so the table only holds names some file still uses.
     tx.execute(
         "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM file_tags)",
         [],
@@ -74,8 +63,6 @@ pub fn write_changes(
     Ok(())
 }
 
-/// Makes the file's tag links exactly `tags`. Unknown names are created. A name that differs
-/// only in ASCII case from a stored one reuses the stored tag (and its spelling).
 fn replace_tags(tx: &Transaction<'_>, file_id: i64, tags: &TagSet) -> Result<(), DbError> {
     tx.execute("DELETE FROM file_tags WHERE file_id = ?1", params![file_id])?;
     for name in tags.iter() {
@@ -192,7 +179,6 @@ mod tests {
         };
 
         write(&mut conn, state(Decision::Reject, 3, Label::Red, &["a"]));
-        // Dropping parts one at a time keeps the row...
         write(&mut conn, state(Decision::Undecided, 3, Label::Red, &["a"]));
         write(&mut conn, state(Decision::Undecided, 0, Label::Red, &["a"]));
         write(
@@ -200,7 +186,6 @@ mod tests {
             state(Decision::Undecided, 0, Label::None, &["a"]),
         );
         assert_eq!(load_rows(&conn, folder).expect("load").len(), 1);
-        // ...and clearing the last one removes it, with its tag links.
         write(&mut conn, state(Decision::Undecided, 0, Label::None, &[]));
         assert!(load_rows(&conn, folder).expect("load").is_empty());
         assert_eq!(count(&conn, "file_tags"), 0);
@@ -224,7 +209,6 @@ mod tests {
             ],
         )
         .expect("write");
-        // "Y" and "y" are one tag in the database.
         assert_eq!(count(&conn, "tags"), 2);
         assert_eq!(count(&conn, "file_tags"), 3);
 
@@ -237,7 +221,6 @@ mod tests {
             )],
         )
         .expect("write");
-        // "y" is still used by b.jpg, "x" by a.jpg.
         assert_eq!(count(&conn, "tags"), 2);
 
         write_changes(
@@ -304,7 +287,6 @@ mod tests {
         session.add_tag(1, "boom").expect("valid");
         let pending = session.take_pending();
 
-        // Break the tags table so the second change fails after the first was written.
         conn.execute("DROP TABLE file_tags", []).expect("drop");
         assert!(write_changes(&mut conn, dir.path(), &pending).is_err());
         let folder = folder_id(&conn, dir.path()).expect("folder");
@@ -317,7 +299,6 @@ mod tests {
         assert_eq!(session.take_pending(), pending, "nothing was lost");
     }
 
-    /// True if the files table has no rows for the folder (`load_rows` needs `file_tags`).
     fn load_rows_without_tags(conn: &Connection, folder: i64) -> bool {
         let n: i64 = conn
             .query_row(

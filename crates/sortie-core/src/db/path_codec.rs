@@ -1,18 +1,11 @@
-//! Turns paths into bytes for the database and back, without losing non-UTF-8 names.
-//!
-//! Unix: the raw bytes of the path. Windows: the UTF-16 code units, little-endian.
-//! Both round-trip exactly, which `String` conversion would not guarantee.
-
 use std::path::{Path, PathBuf};
 
-/// Encodes a path as bytes for a BLOB column.
 #[cfg(unix)]
 pub fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().to_vec()
 }
 
-/// Decodes bytes written by [`encode_path`] on the same platform.
 #[cfg(unix)]
 pub fn decode_path(bytes: &[u8]) -> PathBuf {
     use std::ffi::OsStr;
@@ -20,7 +13,6 @@ pub fn decode_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(bytes))
 }
 
-/// Encodes a path as bytes for a BLOB column.
 #[cfg(windows)]
 pub fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::windows::ffi::OsStrExt;
@@ -30,7 +22,6 @@ pub fn encode_path(path: &Path) -> Vec<u8> {
         .collect()
 }
 
-/// Decodes bytes written by [`encode_path`] on the same platform.
 #[cfg(windows)]
 pub fn decode_path(bytes: &[u8]) -> PathBuf {
     use std::os::windows::ffi::OsStringExt;

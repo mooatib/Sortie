@@ -1,24 +1,17 @@
-//! Grid layout math. Pure functions, so they are tested without a window.
-
 use std::ops::Range;
 
-/// How many tiles of `tile` pixels, separated by `gap` pixels, fit in `width` pixels.
-/// Always at least 1, so an unmeasured or tiny panel still shows one column.
 pub fn columns(width: f32, tile: f32, gap: f32) -> usize {
     if !width.is_finite() || tile <= 0.0 {
         return 1;
     }
-    // n tiles need n * tile + (n - 1) * gap, so n <= (width + gap) / (tile + gap).
     let fit = ((width + gap) / (tile + gap)).floor();
     if fit < 1.0 { 1 } else { fit as usize }
 }
 
-/// Number of rows needed for `items` tiles in `columns` columns.
 pub fn row_count(items: usize, columns: usize) -> usize {
     items.div_ceil(columns.max(1))
 }
 
-/// The item positions on grid row `row`, clipped to `items`. Empty past the last row.
 pub fn row_items(row: usize, columns: usize, items: usize) -> Range<usize> {
     let columns = columns.max(1);
     let start = row.saturating_mul(columns).min(items);
@@ -26,13 +19,10 @@ pub fn row_items(row: usize, columns: usize, items: usize) -> Range<usize> {
     start..end
 }
 
-/// The grid row that holds the item at `position`.
 pub fn row_of(position: usize, columns: usize) -> usize {
     position / columns.max(1)
 }
 
-/// The item one row up or down from `position`, staying inside `0..items`.
-/// Moving down from the last row goes to the last item; moving up from row 0 stays put.
 pub fn step_vertical(position: usize, columns: usize, items: usize, down: bool) -> usize {
     let columns = columns.max(1);
     if items == 0 {
@@ -52,7 +42,6 @@ mod tests {
 
     #[test]
     fn columns_for_various_widths() {
-        // tile 100, gap 10: n tiles need 110n - 10.
         assert_eq!(columns(0.0, 100.0, 10.0), 1);
         assert_eq!(columns(50.0, 100.0, 10.0), 1);
         assert_eq!(columns(100.0, 100.0, 10.0), 1);

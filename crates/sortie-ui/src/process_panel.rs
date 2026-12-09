@@ -1,7 +1,3 @@
-//! The Process preview (OUT-01..03, PRC-01): choose how kept files are output and see every
-//! planned operation before anything runs. This step only previews: there is no Run button
-//! and nothing here writes to the disk.
-
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -16,19 +12,12 @@ use sortie_core::{
 
 use crate::actions::CloseProcess;
 
-/// Context of the panel's key bindings (Escape closes it). The window's own bindings exclude
-/// it, so typing here never rates or marks a file.
 pub const KEY_CONTEXT: &str = "ProcessPanel";
 
-/// Height of one operation row, in logical pixels. `uniform_list` needs a fixed height.
 const ROW_HEIGHT: f32 = 24.0;
 
-/// How many skipped files are listed. The count above the list is always the full number.
 const MAX_SKIPPED_SHOWN: usize = 200;
 
-/// Folder patterns the user can pick. A free-text pattern field would need the tag input to
-/// become a general text field (it is built around tag suggestions), and `tag_input.rs` is
-/// outside this step. The core already parses any pattern, so a text field can be added later.
 const PRESETS: [(&str, &str); 5] = [
     ("Year / Month-Day Tag", FolderPattern::DEFAULT_TEXT),
     ("Year / Month-Day", "{year}/{month}-{day}"),
@@ -37,27 +26,17 @@ const PRESETS: [(&str, &str); 5] = [
     ("No folders", ""),
 ];
 
-/// Sent when the user closes the panel.
 pub struct CloseRequested;
 
-/// The preview view. Holds the settings and the plan computed from them.
 pub struct ProcessPanel {
-    /// The opened folder: the base for Organize in place.
     root: PathBuf,
-    /// The kept files. Dates start as the file time and are refined from EXIF in the background.
     items: Vec<PlanItem>,
-    /// False until the background date read has finished.
     dates_ready: bool,
     settings: OutputSettings,
-    /// Index into `PRESETS`.
     preset: usize,
-    /// True while the folder picker is open.
     picker_open: bool,
-    /// The latest plan, or why there is none. `None` while one is being built.
     plan: Option<Result<OperationPlan, PlanError>>,
-    /// Incremented for every planning request. Older answers are dropped.
     generation: u64,
-    /// A short message, for example a picker failure.
     notice: Option<String>,
     focus: FocusHandle,
 }
@@ -71,8 +50,6 @@ impl Focusable for ProcessPanel {
 }
 
 impl ProcessPanel {
-    /// A panel for the kept files `items` of the folder `root`. Starts reading EXIF dates in
-    /// the background and plans once they are in.
     pub fn new(root: PathBuf, items: Vec<PlanItem>, cx: &mut Context<Self>) -> Self {
         let panel = Self {
             root,
@@ -90,11 +67,7 @@ impl ProcessPanel {
         panel
     }
 
-    /// Reads the capture time of every file on a background executor (rule 6: no file I/O on
-    /// the UI thread), keeping the file-time date where there is no EXIF date.
     fn load_dates(&self, cx: &mut Context<Self>) {
-        // The task must own its data ('static), so it gets a copy of the items. Planning input
-        // is a list of paths, dates and tags: small next to the files themselves.
         let mut items = self.items.clone();
         cx.spawn(async move |this, cx| {
             let items = cx
@@ -120,8 +93,6 @@ impl ProcessPanel {
         .detach();
     }
 
-    /// Builds the plan for the current settings on a background executor. The plan reads the
-    /// disk to find name collisions, so it must not run on the UI thread.
     fn replan(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
@@ -158,7 +129,6 @@ impl ProcessPanel {
         let Some((_, text)) = PRESETS.get(index) else {
             return;
         };
-        // Presets are fixed text that parses; if one ever did not, keep the old pattern.
         if let Ok(pattern) = FolderPattern::parse(text) {
             self.preset = index;
             self.settings.pattern = pattern;
@@ -166,7 +136,6 @@ impl ProcessPanel {
         }
     }
 
-    /// Opens the native folder picker for the target folder.
     fn pick_target(&mut self, cx: &mut Context<Self>) {
         if self.picker_open {
             return;
@@ -190,7 +159,7 @@ impl ProcessPanel {
                             this.replan(cx);
                         }
                     }
-                    Ok(Ok(None)) | Err(_) => {} // Cancelled, or the picker was dropped.
+                    Ok(Ok(None)) | Err(_) => {}
                     Ok(Err(err)) => {
                         this.notice = Some(format!("Could not open the folder picker: {err}"));
                         cx.notify();
@@ -205,7 +174,6 @@ impl ProcessPanel {
         cx.emit(CloseRequested);
     }
 
-    /// Builds the rows for the visible range of the operation list.
     fn op_rows(&self, range: Range<usize>, plan: &OperationPlan) -> Vec<Stateful<Div>> {
         range
             .filter_map(|ix| {
@@ -215,7 +183,6 @@ impl ProcessPanel {
             .collect()
     }
 
-    /// The strategy, target and pattern controls.
     fn controls(&self, cx: &mut Context<Self>) -> Div {
         let strategies = [
             ("strategy-copy", "Copy", Strategy::Copy),
@@ -317,7 +284,6 @@ impl ProcessPanel {
     }
 }
 
-/// Describes the plan in one line: counts of copies, moves, folders and collisions.
 fn summary_text(plan: &OperationPlan) -> String {
     let mut parts = Vec::new();
     if plan.copy_count() > 0 {
@@ -338,7 +304,6 @@ fn summary_text(plan: &OperationPlan) -> String {
     parts.join(", ")
 }
 
-/// One planned operation: kind, source, destination and a collision badge.
 fn op_row(ix: usize, op: &PlannedOp) -> Stateful<Div> {
     let kind = match op.kind {
         OpKind::Copy => "Copy",
@@ -376,12 +341,10 @@ fn op_row(ix: usize, op: &PlannedOp) -> Stateful<Div> {
         )
 }
 
-/// Text for a skip reason in the list.
 fn skip_text(reason: &SkipReason) -> String {
     reason.to_string()
 }
 
-/// A plain clickable box. No component library: see CLAUDE.md.
 fn button(id: impl Into<gpui::ElementId>, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
@@ -413,9 +376,6 @@ impl Render for ProcessPanel {
                 .child("Choose a target folder to see the plan.")
                 .into_any_element(),
             Some(Ok(plan)) => {
-                // `plan` borrows `self.plan`; the closure below needs its own copy because
-                // `cx.processor` hands the list a `'static` callback. The plan is cloned once
-                // per render, which is cheap next to drawing, and keeps ownership simple.
                 let rows_plan = plan.clone();
                 let rows = cx.processor(move |this: &mut Self, range, _window, _cx| {
                     this.op_rows(range, &rows_plan)
@@ -480,10 +440,8 @@ impl Render for ProcessPanel {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseProcess, _window, cx| this.close(cx)))
-            // Fills the window and sits on top of the other views.
             .absolute()
             .size_full()
-            // Swallows mouse events so the views underneath cannot be clicked through it.
             .occlude()
             .flex()
             .flex_col()

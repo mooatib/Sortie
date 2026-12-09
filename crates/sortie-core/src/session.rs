@@ -1,6 +1,3 @@
-//! The in-memory session for one open folder: its rows, decisions and unsaved changes.
-//! Pure logic, no database and no UI.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -10,44 +7,30 @@ use crate::filter::Filter;
 use crate::sort::{SortKey, SortOrder, sort_by_entry};
 use crate::tags::{Common, Label, Rating, TagError, TagSet, normalize_tag, tag_key};
 
-/// Everything the user has decided about one file. The default is "nothing", which the
-/// database stores as no row at all.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FileState {
-    /// Keep / Reject verdict.
     pub decision: Decision,
-    /// Star rating.
     pub rating: Rating,
-    /// Colour label.
     pub label: Label,
-    /// Free-text tags.
     pub tags: TagSet,
 }
 
 impl FileState {
-    /// True if every part is at its default, so the file needs no database row.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 }
 
-/// One file in the session with its current state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// The file as the scan found it.
     pub entry: FileEntry,
-    /// Current verdict.
     pub decision: Decision,
-    /// Current star rating.
     pub rating: Rating,
-    /// Current colour label.
     pub label: Label,
-    /// Current tags.
     pub tags: TagSet,
 }
 
 impl Row {
-    /// A row for `entry` in the given `state`.
     pub fn new(entry: FileEntry, state: FileState) -> Self {
         Self {
             entry,
@@ -58,7 +41,6 @@ impl Row {
         }
     }
 
-    /// A snapshot of the row's state, for saving.
     fn change(&self) -> Change {
         Change {
             path: self.entry.path.clone(),
@@ -74,56 +56,39 @@ impl Row {
     }
 }
 
-/// A file's full state that has not been written to the database yet. It is a snapshot, not
-/// a delta, so the writer upserts one state per file and the last one wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
-    /// Full path of the file.
     pub path: PathBuf,
-    /// Size at the time of the change.
     pub size: u64,
-    /// Modification time at the time of the change, in nanoseconds since 1970.
     pub mtime_ns: i64,
-    /// The file's state after the change.
     pub state: FileState,
 }
 
-/// What a selection of files has in common (INF-03).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSummary {
-    /// Number of files summarised.
     pub count: usize,
-    /// Their decision, if they agree.
     pub decision: Common<Decision>,
-    /// Their rating, if they agree.
     pub rating: Common<Rating>,
-    /// Their label, if they agree.
     pub label: Common<Label>,
-    /// Tags that every file has.
     pub common_tags: Vec<String>,
-    /// Tags that only some files have.
     pub partial_tags: Vec<String>,
 }
 
-/// How many rows use a tag, with the spelling shown for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TagUse {
     name: String,
     rows: usize,
 }
 
-/// Rows of an open folder, plus the changes waiting to be saved.
 #[derive(Debug)]
 pub struct Session {
     root: PathBuf,
     rows: Vec<Row>,
     pending: Vec<Change>,
-    /// Every tag known to the session, by case-insensitive key. Feeds autocomplete.
     tag_use: HashMap<String, TagUse>,
 }
 
 impl Session {
-    /// A session for `root` holding `rows`. Nothing is pending yet.
     pub fn new(root: PathBuf, rows: Vec<Row>) -> Self {
         let mut session = Self {
             root,
@@ -140,8 +105,6 @@ impl Session {
         session
     }
 
-    /// Adds tag names the database knows for this folder, so autocomplete can offer tags that
-    /// no row in this session uses (yet).
     pub fn with_known_tags(mut self, names: impl IntoIterator<Item = String>) -> Self {
         for name in names {
             if let Ok(name) = normalize_tag(&name) {
@@ -153,23 +116,18 @@ impl Session {
         self
     }
 
-    /// The folder this session belongs to.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// All rows, in their current order.
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
 
-    /// Sorts the rows in place.
     pub fn sort(&mut self, key: SortKey, order: SortOrder) {
         sort_by_entry(&mut self.rows, |row| &row.entry, key, order);
     }
 
-    /// Sets the decision of the row at `index`. Returns false if nothing changed.
-    /// A real change is queued for saving.
     pub fn set_decision(&mut self, index: usize, decision: Decision) -> bool {
         self.edit(index, |row| {
             let changed = row.decision != decision;
@@ -178,7 +136,6 @@ impl Session {
         })
     }
 
-    /// Sets the rating of the row at `index`. Returns false if nothing changed.
     pub fn set_rating(&mut self, index: usize, rating: Rating) -> bool {
         self.edit(index, |row| {
             let changed = row.rating != rating;
@@ -187,7 +144,6 @@ impl Session {
         })
     }
 
-    /// Sets the colour label of the row at `index`. Returns false if nothing changed.
     pub fn set_label(&mut self, index: usize, label: Label) -> bool {
         self.edit(index, |row| {
             let changed = row.label != label;
@@ -196,14 +152,11 @@ impl Session {
         })
     }
 
-    /// Adds a tag to the row at `index`. Returns `Ok(false)` if the row already had it (in
-    /// any case) or the index is out of range, and an error if the name is invalid.
     pub fn add_tag(&mut self, index: usize, name: &str) -> Result<bool, TagError> {
         let name = normalize_tag(name)?;
         Ok(self.add_tag_normalised(index, &name))
     }
 
-    /// Removes a tag from the row at `index`. Returns false if the row did not have it.
     pub fn remove_tag(&mut self, index: usize, name: &str) -> bool {
         let removed = self.edit(index, |row| row.tags.remove(name));
         if removed {
@@ -212,8 +165,6 @@ impl Session {
         removed
     }
 
-    /// Sets the decision of every row in `indices`. Returns how many really changed; each of
-    /// those queues one change.
     pub fn set_decision_many(&mut self, indices: &[usize], decision: Decision) -> usize {
         indices
             .iter()
@@ -221,7 +172,6 @@ impl Session {
             .count()
     }
 
-    /// Sets the rating of every row in `indices`. Returns how many really changed.
     pub fn set_rating_many(&mut self, indices: &[usize], rating: Rating) -> usize {
         indices
             .iter()
@@ -229,7 +179,6 @@ impl Session {
             .count()
     }
 
-    /// Sets the label of every row in `indices`. Returns how many really changed.
     pub fn set_label_many(&mut self, indices: &[usize], label: Label) -> usize {
         indices
             .iter()
@@ -237,8 +186,6 @@ impl Session {
             .count()
     }
 
-    /// Adds a tag to every row in `indices`. Returns how many really changed, or an error if
-    /// the name is invalid (then nothing changes). The name is checked once, up front.
     pub fn add_tag_many(&mut self, indices: &[usize], name: &str) -> Result<usize, TagError> {
         let name = normalize_tag(name)?;
         Ok(indices
@@ -247,7 +194,6 @@ impl Session {
             .count())
     }
 
-    /// Removes a tag from every row in `indices`. Returns how many really changed.
     pub fn remove_tag_many(&mut self, indices: &[usize], name: &str) -> usize {
         indices
             .iter()
@@ -255,9 +201,6 @@ impl Session {
             .count()
     }
 
-    /// Tag names that start with `prefix` (ignoring case and surrounding spaces), most used
-    /// first, then alphabetical, at most `limit`. An empty prefix lists every tag. "Used" is the
-    /// number of rows in this session that have the tag.
     pub fn tag_suggestions(&self, prefix: &str, limit: usize) -> Vec<String> {
         let prefix = tag_key(prefix.trim_start());
         let mut found: Vec<(&str, usize, String)> = self
@@ -274,9 +217,6 @@ impl Session {
             .collect()
     }
 
-    /// Tags that at least one row in this session has (for the filter's tag picker), most
-    /// used first, then alphabetical. Tags only known from the database are left out, since
-    /// filtering by them would show nothing.
     pub fn tags_in_use(&self) -> Vec<String> {
         let mut used: Vec<(&TagUse, &String)> = self
             .tag_use
@@ -288,7 +228,6 @@ impl Session {
         used.into_iter().map(|(tag, _)| tag.name.clone()).collect()
     }
 
-    /// What the rows at `indices` have in common. Out-of-range indices are skipped.
     pub fn summarize(&self, indices: &[usize]) -> SelectionSummary {
         let mut summary = SelectionSummary {
             count: 0,
@@ -298,7 +237,6 @@ impl Session {
             common_tags: Vec::new(),
             partial_tags: Vec::new(),
         };
-        // Tag key -> (spelling, number of rows that have it).
         let mut tag_counts: HashMap<String, (&str, usize)> = HashMap::new();
         for row in indices.iter().filter_map(|&ix| self.rows.get(ix)) {
             summary.count += 1;
@@ -324,8 +262,6 @@ impl Session {
         summary
     }
 
-    /// Applies `edit` to the row at `index`. If it reports a change, queues a snapshot of the
-    /// row's new state. Returns whether anything changed.
     fn edit(&mut self, index: usize, edit: impl FnOnce(&mut Row) -> bool) -> bool {
         let Some(row) = self.rows.get_mut(index) else {
             return false;
@@ -333,13 +269,10 @@ impl Session {
         if !edit(row) {
             return false;
         }
-        // `rows` is borrowed mutably above and `pending` is a different field, so pushing here
-        // is fine: the borrow checker tracks struct fields separately inside one method.
         self.pending.push(row.change());
         true
     }
 
-    /// Adds an already-normalised tag to one row.
     fn add_tag_normalised(&mut self, index: usize, name: &str) -> bool {
         let added = self.edit(index, |row| matches!(row.tags.insert(name), Ok(true)));
         if added {
@@ -348,7 +281,6 @@ impl Session {
         added
     }
 
-    /// Records that one more (`added`) or one fewer row uses the tag.
     fn note_tag(&mut self, name: &str, added: bool) {
         let used = self.tag_use.entry(tag_key(name.trim())).or_insert(TagUse {
             name: name.trim().to_string(),
@@ -361,12 +293,10 @@ impl Session {
         }
     }
 
-    /// Totals over all rows, ignoring the filter (LST-04).
     pub fn counters(&self) -> Counters {
         Counters::from_decisions(self.rows.iter().map(|row| row.decision))
     }
 
-    /// Indices into `rows()` of the rows that pass `filter`, in order.
     pub fn visible(&self, filter: &Filter) -> Vec<usize> {
         self.rows
             .iter()
@@ -376,18 +306,15 @@ impl Session {
             .collect()
     }
 
-    /// Removes and returns the queued changes, for the writer.
     pub fn take_pending(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.pending)
     }
 
-    /// Puts changes back at the front of the queue after a failed write, so none are lost.
     pub fn restore_pending(&mut self, mut changes: Vec<Change>) {
         changes.append(&mut self.pending);
         self.pending = changes;
     }
 
-    /// Number of changes waiting to be saved.
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
@@ -540,7 +467,6 @@ mod tests {
         assert!(!s.set_rating(99, stars(1)));
         let pending = s.take_pending();
         assert_eq!(pending.len(), 2);
-        // The second snapshot carries the first change too: it is the full state.
         assert_eq!(pending[1].state.rating, stars(4));
         assert_eq!(pending[1].state.label, Label::Red);
         assert_eq!(pending[0].state.label, Label::None);
@@ -561,7 +487,6 @@ mod tests {
     #[test]
     fn batch_edits_queue_one_change_per_file_that_really_changed() {
         let mut s = session();
-        // Row 0 is already Keep, rows 1 and 3 are not; 99 does not exist.
         assert_eq!(s.set_decision_many(&[0, 1, 3, 99], Decision::Keep), 2);
         assert_eq!(s.pending_len(), 2);
         assert_eq!(s.set_decision_many(&[0, 1, 3], Decision::Keep), 0);
@@ -589,7 +514,6 @@ mod tests {
         s.add_tag_many(&[0, 1, 2], "Sky").expect("valid");
         s.add_tag_many(&[0], "sun").expect("valid");
         s.add_tag_many(&[1], "SUNSET").expect("valid");
-        // Known: Sky (3 rows), Sunset (1 row; DB spelling wins), sun (1 row), alpha (0).
         assert_eq!(s.tag_suggestions("s", 10), vec!["Sky", "sun", "Sunset"]);
         assert_eq!(s.tag_suggestions("  SU", 10), vec!["sun", "Sunset"]);
         assert_eq!(s.tag_suggestions("s", 2), vec!["Sky", "sun"]);
@@ -608,7 +532,6 @@ mod tests {
         s.add_tag_many(&[0], "b").expect("valid");
         s.remove_tag_many(&[0, 1], "a");
         s.add_tag_many(&[0], "b").expect("valid");
-        // "b" is used once, "a" no longer; both stay known.
         assert_eq!(s.tag_suggestions("", 10), vec!["b", "a"]);
     }
 

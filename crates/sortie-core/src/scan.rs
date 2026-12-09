@@ -1,8 +1,3 @@
-//! Walks a folder and collects its files. Pure std, no UI.
-//!
-//! Symlinks are never followed: they are counted and skipped. Errors on single entries
-//! are collected and the walk continues.
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,34 +5,24 @@ use std::path::{Path, PathBuf};
 use crate::error::ScanError;
 use crate::file_entry::FileEntry;
 
-/// Settings for one scan.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScanOptions {
-    /// Descend into subfolders as well as the folder itself.
     pub include_subfolders: bool,
 }
 
-/// Everything a scan found, plus what it could not read.
 #[derive(Debug, Default)]
 pub struct ScanResult {
-    /// Regular files, in no particular order.
     pub entries: Vec<FileEntry>,
-    /// Problems met on the way. The scan still returns everything else.
     pub errors: Vec<ScanError>,
-    /// Number of symlinks found and not followed.
     pub skipped_symlinks: usize,
 }
 
-/// Lists the files under `root`. Blocking I/O: call it from a background thread.
 pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
     let mut result = ScanResult::default();
-    // Every folder identity read so far. A bind mount can point back up the tree, and
-    // without this set the walk would descend into it forever.
     let mut visited: HashSet<(u64, u64)> = HashSet::new();
     if let Ok(meta) = fs::metadata(root) {
         first_visit(&mut visited, &meta);
     }
-    // A stack of folders still to read replaces recursion.
     let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
 
     while let Some(dir) = pending.pop() {
@@ -77,14 +62,11 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
             } else if file_type.is_file() {
                 result.entries.push(FileEntry::from_metadata(path, &meta));
             }
-            // Sockets, pipes and devices are ignored.
         }
     }
     result
 }
 
-/// Records a folder in `visited`. Returns true if it had not been seen before, so the walk
-/// should read it. On platforms without a folder identity, every folder counts as new.
 fn first_visit(visited: &mut HashSet<(u64, u64)>, meta: &fs::Metadata) -> bool {
     match dir_identity(meta) {
         Some(identity) => visited.insert(identity),
@@ -92,14 +74,12 @@ fn first_visit(visited: &mut HashSet<(u64, u64)>, meta: &fs::Metadata) -> bool {
     }
 }
 
-/// The device and inode numbers that identify a folder on disk.
 #[cfg(unix)]
 fn dir_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     Some((meta.dev(), meta.ino()))
 }
 
-/// Folder identity is not available here, so the bind-mount guard does not apply.
 #[cfg(not(unix))]
 fn dir_identity(_meta: &fs::Metadata) -> Option<(u64, u64)> {
     None
@@ -207,7 +187,6 @@ mod tests {
             },
         );
 
-        // The file is found once, through its real folder only.
         assert_eq!(names(&result), vec!["inside.jpg"]);
         assert_eq!(result.skipped_symlinks, 2);
         assert!(result.errors.is_empty());
@@ -251,7 +230,6 @@ mod tests {
         write(&locked.join("hidden.jpg"), b"x");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
 
-        // Root ignores permission bits, so the test only makes sense for other users.
         if fs::read_dir(&locked).is_ok() {
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
             return;

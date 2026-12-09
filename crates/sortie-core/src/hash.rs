@@ -1,18 +1,12 @@
-//! Quick content fingerprint used to re-link a file after it was moved or renamed.
-
 use std::cmp::min;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// Bytes read from the start and from the end of a file.
 const CHUNK: u64 = 64 * 1024;
 
-/// A 32-byte BLAKE3 fingerprint.
 pub type QuickHash = [u8; 32];
 
-/// Fingerprint of a file: its size, plus the first and last 64 KiB. Files up to 128 KiB are
-/// hashed in full. This is cheap enough for large RAW files, and unlikely to collide.
 pub fn quick_hash(path: &Path) -> io::Result<QuickHash> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -60,14 +54,12 @@ mod tests {
         let a = dir.path().join("a.bin");
         std::fs::write(&a, &base).expect("write");
 
-        // A change in the middle is outside the sampled bytes: the fingerprint stays the same.
         let mut middle = base.clone();
         middle[size / 2] = 9;
         let b = dir.path().join("b.bin");
         std::fs::write(&b, &middle).expect("write");
         assert_eq!(quick_hash(&a).expect("hash"), quick_hash(&b).expect("hash"));
 
-        // A change at the end is inside the sampled tail: the fingerprint differs.
         let mut end = base;
         end[size - 1] = 9;
         std::fs::write(&b, &end).expect("write");

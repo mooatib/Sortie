@@ -1,6 +1,3 @@
-//! Thumbnails stored as PNG files in one directory, keyed by a hash of the file's identity.
-//! The cache only ever touches files inside its own directory.
-
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
@@ -11,31 +8,24 @@ use image::{ImageFormat, RgbaImage};
 use super::Thumbnail;
 use crate::FileEntry;
 
-/// Distinguishes temp files written at the same moment by different threads.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Extension of finished cache entries. Anything else in the directory is not ours to prune.
 const ENTRY_EXT: &str = "png";
 
-/// A directory of cached thumbnails.
 #[derive(Debug, Clone)]
 pub struct ThumbnailDiskCache {
     dir: PathBuf,
 }
 
 impl ThumbnailDiskCache {
-    /// A cache in `dir`. The directory is created when the first entry is written.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
-    /// The directory the cache writes to.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// The cached thumbnail for `entry` at `max_side`, or `None` on a miss. A corrupt or
-    /// unreadable cache file counts as a miss, so the caller just regenerates it.
     pub fn get(&self, entry: &FileEntry, max_side: u32) -> Option<Thumbnail> {
         let bytes = fs::read(self.entry_path(entry, max_side)).ok()?;
         let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png).ok()?;
@@ -48,8 +38,6 @@ impl ThumbnailDiskCache {
         })
     }
 
-    /// Stores `thumbnail` for `entry`. It is written under a temporary name and renamed,
-    /// so a reader never sees a half-written file.
     pub fn put(&self, entry: &FileEntry, max_side: u32, thumbnail: &Thumbnail) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let target = self.entry_path(entry, max_side);
@@ -60,14 +48,11 @@ impl ThumbnailDiskCache {
             .write_png(&temp, thumbnail)
             .and_then(|()| fs::rename(&temp, &target));
         if result.is_err() {
-            // Best effort: do not leave a half file behind. Only our own temp file is removed.
             let _ = fs::remove_file(&temp);
         }
         result
     }
 
-    /// Deletes the oldest-modified entries until the entries total at most `max_bytes`.
-    /// Returns the number of bytes left. Files that are not cache entries are left alone.
     pub fn prune(&self, max_bytes: u64) -> io::Result<u64> {
         let mut entries = Vec::new();
         let mut total = 0u64;
@@ -76,8 +61,6 @@ impl ThumbnailDiskCache {
             let path = item.path();
             let ext = path.extension().and_then(|e| e.to_str());
             if ext == Some("tmp") {
-                // Left behind by a crash between create and rename. Only dot-files named by
-                // `put` and older than a minute (so a write in progress is safe) are removed.
                 let stale = item
                     .metadata()
                     .and_then(|meta| meta.modified())
@@ -109,7 +92,6 @@ impl ThumbnailDiskCache {
             if total <= max_bytes {
                 break;
             }
-            // A file that vanished or cannot be removed is skipped; the budget is best effort.
             if fs::remove_file(&path).is_ok() {
                 total -= len;
             }
@@ -117,15 +99,12 @@ impl ThumbnailDiskCache {
         Ok(total)
     }
 
-    /// Path of the cache file for `entry`: `<hex key>.png` inside the cache directory.
     fn entry_path(&self, entry: &FileEntry, max_side: u32) -> PathBuf {
         self.dir
             .join(format!("{}.{ENTRY_EXT}", key(entry, max_side)))
     }
 
     fn write_png(&self, path: &Path, thumbnail: &Thumbnail) -> io::Result<()> {
-        // `from_raw` borrows nothing: it takes the Vec. A clone is needed because `put`
-        // only has `&Thumbnail`; thumbnails are small (at most 256x256x4 bytes).
         let image = RgbaImage::from_raw(thumbnail.width, thumbnail.height, thumbnail.rgba.clone())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "bad thumbnail size"))?;
         let file = File::create(path)?;
@@ -138,11 +117,8 @@ impl ThumbnailDiskCache {
     }
 }
 
-/// Hex blake3 of the path bytes, size, modification time and `max_side`. Changing any of
-/// them gives a different key, so an edited file never shows a stale thumbnail.
 fn key(entry: &FileEntry, max_side: u32) -> String {
     let mut hasher = blake3::Hasher::new();
-    // `as_encoded_bytes` works for non-UTF-8 paths on every platform.
     hasher.update(entry.path.as_os_str().as_encoded_bytes());
     hasher.update(&[0]);
     hasher.update(&entry.size.to_le_bytes());
@@ -242,7 +218,6 @@ mod tests {
             cache.put(&e, 256, &thumb(16, 16)).expect("put");
             let path = cache.entry_path(&e, 256);
             sizes.push(fs::metadata(&path).expect("meta").len());
-            // Spread the modification times so "oldest" is well defined.
             let when = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 + i);
             File::options()
                 .write(true)

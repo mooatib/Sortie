@@ -1,6 +1,3 @@
-//! Reads what the info panel shows about a file: pixel size, and EXIF for photos.
-//! Pure file reading, no GUI. Callers run it on a background executor.
-
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -10,36 +7,24 @@ use image::ImageReader;
 
 use crate::error::MetadataError;
 
-/// What we know about one file. Every field is optional: most files have only some of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metadata {
-    /// Width and height in pixels, with the EXIF rotation applied (so portrait photos are tall).
     pub dimensions: Option<(u32, u32)>,
-    /// Camera maker and model, joined with a space.
     pub camera: Option<String>,
-    /// Lens model.
     pub lens: Option<String>,
-    /// Exposure time as the camera wrote it, e.g. `1/250 s`.
     pub exposure: Option<String>,
-    /// Aperture, e.g. `f/2.8`.
     pub f_number: Option<String>,
-    /// ISO speed.
     pub iso: Option<u32>,
-    /// Focal length, e.g. `35 mm`.
     pub focal_length: Option<String>,
-    /// Capture time in EXIF's own text form, `YYYY:MM:DD HH:MM:SS`. It sorts as text.
     pub capture_time: Option<String>,
-    /// Latitude and longitude in decimal degrees (negative for south and west).
     pub gps: Option<(f64, f64)>,
 }
 
-/// Reads the metadata of `path`. Returns an error only when the file cannot be read at all.
 pub fn read_metadata(path: &Path) -> Result<Metadata, MetadataError> {
     let file = File::open(path).map_err(|source| MetadataError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    // No EXIF, or a container the EXIF reader does not know: keep the rest of the metadata.
     let exif = Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok();
@@ -48,8 +33,6 @@ pub fn read_metadata(path: &Path) -> Result<Metadata, MetadataError> {
         Some(exif) => from_exif(exif),
         None => Metadata::default(),
     };
-    // The pixel size comes from the image header when we can read it; RAW files we cannot
-    // decode fall back to the EXIF image size.
     let size = header_size(path).or_else(|| exif.as_ref().and_then(exif_size));
     metadata.dimensions = size.map(|(w, h)| match exif.as_ref().and_then(orientation) {
         Some(5..=8) => (h, w),
@@ -58,7 +41,6 @@ pub fn read_metadata(path: &Path) -> Result<Metadata, MetadataError> {
     Ok(metadata)
 }
 
-/// Width and height from the image header, without decoding the pixels.
 fn header_size(path: &Path) -> Option<(u32, u32)> {
     ImageReader::open(path)
         .ok()?
@@ -68,7 +50,6 @@ fn header_size(path: &Path) -> Option<(u32, u32)> {
         .ok()
 }
 
-/// Width and height from the EXIF image tags, used when the header cannot be read.
 fn exif_size(exif: &Exif) -> Option<(u32, u32)> {
     let width = exif
         .get_field(Tag::ImageWidth, In::PRIMARY)?
@@ -81,14 +62,12 @@ fn exif_size(exif: &Exif) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-/// The EXIF orientation code (1 to 8), if present.
 fn orientation(exif: &Exif) -> Option<u32> {
     exif.get_field(Tag::Orientation, In::PRIMARY)?
         .value
         .get_uint(0)
 }
 
-/// Fills the EXIF fields. Missing or blank tags leave the field empty.
 fn from_exif(exif: &Exif) -> Metadata {
     Metadata {
         dimensions: None,
@@ -105,7 +84,6 @@ fn from_exif(exif: &Exif) -> Metadata {
     }
 }
 
-/// The maker and model, without repeating the maker when the model already starts with it.
 fn camera_name(exif: &Exif) -> Option<String> {
     let make = ascii(exif, Tag::Make);
     let model = ascii(exif, Tag::Model);
@@ -116,7 +94,6 @@ fn camera_name(exif: &Exif) -> Option<String> {
     }
 }
 
-/// A text tag, trimmed. Blank values count as missing.
 fn ascii(exif: &Exif, tag: Tag) -> Option<String> {
     let field = exif.get_field(tag, In::PRIMARY)?;
     let Value::Ascii(parts) = &field.value else {
@@ -127,14 +104,12 @@ fn ascii(exif: &Exif, tag: Tag) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// A numeric tag in the form the EXIF reader prints it, e.g. `1/250 s`.
 fn shown(exif: &Exif, tag: Tag) -> Option<String> {
     let field = exif.get_field(tag, In::PRIMARY)?;
     let text = field.display_value().to_string().trim().to_string();
     (!text.is_empty()).then_some(text)
 }
 
-/// Like `shown`, with the tag's unit added (e.g. `mm`).
 fn shown_with_unit(exif: &Exif, tag: Tag) -> Option<String> {
     let field = exif.get_field(tag, In::PRIMARY)?;
     let text = field.display_value().with_unit(exif).to_string();
@@ -142,14 +117,12 @@ fn shown_with_unit(exif: &Exif, tag: Tag) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Latitude and longitude from the GPS tags, if both are present.
 fn gps_position(exif: &Exif) -> Option<(f64, f64)> {
     let latitude = degrees(exif, Tag::GPSLatitude, Tag::GPSLatitudeRef, "S")?;
     let longitude = degrees(exif, Tag::GPSLongitude, Tag::GPSLongitudeRef, "W")?;
     Some((latitude, longitude))
 }
 
-/// Degrees, minutes and seconds (three rationals) as decimal degrees, signed by the reference.
 fn degrees(exif: &Exif, value: Tag, reference: Tag, negative: &str) -> Option<f64> {
     let Value::Rational(parts) = &exif.get_field(value, In::PRIMARY)?.value else {
         return None;
@@ -162,7 +135,6 @@ fn degrees(exif: &Exif, value: Tag, reference: Tag, negative: &str) -> Option<f6
     Some(if is_negative { -decimal } else { decimal })
 }
 
-/// A rational as a float. A zero denominator is treated as missing.
 fn rational(value: &exif::Rational) -> Option<f64> {
     (value.denom != 0).then(|| f64::from(value.num) / f64::from(value.denom))
 }
@@ -173,7 +145,6 @@ mod tests {
 
     use super::*;
 
-    /// One IFD entry for the test TIFF builder. `payload` is the raw value bytes.
     struct Entry {
         tag: u16,
         kind: u16,
@@ -219,7 +190,6 @@ mod tests {
         }
     }
 
-    /// A pointer to a sub-IFD. Its value is filled in once the layout is known.
     fn pointer_entry(tag: u16) -> Entry {
         Entry {
             tag,
@@ -229,12 +199,10 @@ mod tests {
         }
     }
 
-    /// Size of an IFD table: entry count, 12 bytes per entry, next-IFD offset.
     fn table_size(entries: &[Entry]) -> usize {
         2 + 12 * entries.len() + 4
     }
 
-    /// Writes one IFD table. Payloads longer than 4 bytes go to `data`, after `data_start`.
     fn write_table(entries: &[Entry], data_start: usize, data: &mut Vec<u8>) -> Vec<u8> {
         let mut table = (entries.len() as u16).to_le_bytes().to_vec();
         for entry in entries {
@@ -258,8 +226,6 @@ mod tests {
         table
     }
 
-    /// A little-endian TIFF with IFD0, an Exif IFD and a GPS IFD, in that order.
-    /// The pointer entries in `ifd0` are set by this function.
     fn tiff(mut ifd0: Vec<Entry>, exif_ifd: Vec<Entry>, gps_ifd: Vec<Entry>) -> Vec<u8> {
         let exif_start = 8 + table_size(&ifd0);
         let gps_start = exif_start + table_size(&exif_ifd);
@@ -281,7 +247,6 @@ mod tests {
         out
     }
 
-    /// Puts an APP1 EXIF segment right after the JPEG start marker.
     fn insert_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
         let mut segment = b"Exif\0\0".to_vec();
         segment.extend(tiff);
@@ -294,7 +259,6 @@ mod tests {
         out
     }
 
-    /// A plain 4 by 3 JPEG, optionally with an EXIF block.
     fn jpeg_bytes(exif: Option<&[u8]>) -> Vec<u8> {
         let mut jpeg = Vec::new();
         let image = image::RgbImage::new(4, 3);
@@ -310,8 +274,6 @@ mod tests {
         }
     }
 
-    /// A camera-style EXIF block: maker, model, lens, exposure, aperture, ISO, focal length,
-    /// capture time, orientation and GPS.
     fn camera_tiff(orientation: u16) -> Vec<u8> {
         let ifd0 = vec![
             ascii_entry(0x010F, "FUJIFILM"),
@@ -337,7 +299,6 @@ mod tests {
         tiff(ifd0, exif_ifd, gps_ifd)
     }
 
-    /// Writes `bytes` into a fresh temporary folder and returns the path.
     fn write_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = dir.path().join(name);
         fs::write(&path, bytes).expect("writing a test file in a temporary folder");
@@ -381,7 +342,6 @@ mod tests {
     #[test]
     fn rotated_orientation_swaps_width_and_height() {
         let dir = tempfile::tempdir().expect("temp dir");
-        // Orientation 6 means the camera was turned a quarter turn: the picture is 3 wide, 4 tall.
         let path = write_file(&dir, "a.jpg", &jpeg_bytes(Some(&camera_tiff(6))));
 
         let meta = read_metadata(&path).expect("readable");

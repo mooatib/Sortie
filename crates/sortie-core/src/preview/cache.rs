@@ -1,30 +1,22 @@
-//! A least-recently-used cache with a byte budget. It holds any value with a known size,
-//! so it can be tested without real images.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Default budget for cached previews: 512 MB.
 pub const DEFAULT_BUDGET: usize = 512 * 1024 * 1024;
 
-/// One cached value with its size and the time it was last used.
 struct Entry<V> {
     value: V,
     bytes: usize,
     last_used: u64,
 }
 
-/// Keeps values keyed by path, evicting the least recently used when over the byte budget.
 pub struct PreviewCache<V> {
     entries: HashMap<PathBuf, Entry<V>>,
     budget: usize,
     used: usize,
-    /// Increases on every access. Larger means more recent.
     clock: u64,
 }
 
 impl<V> PreviewCache<V> {
-    /// An empty cache that keeps at most `budget` bytes (one value is always kept).
     pub fn new(budget: usize) -> Self {
         Self {
             entries: HashMap::new(),
@@ -34,7 +26,6 @@ impl<V> PreviewCache<V> {
         }
     }
 
-    /// Returns the value for `path` and marks it as recently used.
     pub fn get(&mut self, path: &Path) -> Option<&V> {
         self.clock += 1;
         let clock = self.clock;
@@ -43,14 +34,10 @@ impl<V> PreviewCache<V> {
         Some(&entry.value)
     }
 
-    /// True if `path` is cached. Does not change recency.
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.contains_key(path)
     }
 
-    /// Stores `value` (of `bytes` size) for `path`, then evicts the least recently used
-    /// values until the budget is met. Returns the values that left the cache, including
-    /// a value this key replaced, so the caller can free them.
     pub fn insert(&mut self, path: PathBuf, value: V, bytes: usize) -> Vec<V> {
         self.clock += 1;
         let mut removed = Vec::new();
@@ -84,24 +71,19 @@ impl<V> PreviewCache<V> {
         removed
     }
 
-    /// Number of cached values.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// True when nothing is cached.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Total bytes of the cached values.
     pub fn used_bytes(&self) -> usize {
         self.used
     }
 }
 
-/// Positions to prefetch around `position` in a list of `len` items. For each distance up
-/// to `radius`, the next position comes before the previous one.
 pub fn neighbours(position: usize, len: usize, radius: usize) -> Vec<usize> {
     if position >= len {
         return Vec::new();
@@ -132,7 +114,6 @@ mod tests {
         cache.insert(path("a"), 1, 10);
         cache.insert(path("b"), 2, 10);
         cache.insert(path("c"), 3, 10);
-        // Touch "a" so "b" becomes the oldest.
         assert_eq!(cache.get(&path("a")), Some(&1));
         let removed = cache.insert(path("d"), 4, 10);
         assert_eq!(removed, vec![2]);
@@ -146,7 +127,6 @@ mod tests {
         let mut cache = PreviewCache::new(20);
         cache.insert(path("a"), 1, 10);
         cache.insert(path("b"), 2, 10);
-        // Re-inserting "a" makes it the newest, and returns the old value.
         let replaced = cache.insert(path("a"), 9, 10);
         assert_eq!(replaced, vec![1]);
         assert_eq!(cache.len(), 2);

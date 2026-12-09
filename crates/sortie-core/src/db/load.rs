@@ -1,5 +1,3 @@
-//! Matches stored file states to a fresh scan, and re-links files that were moved.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -12,36 +10,20 @@ use crate::file_entry::FileEntry;
 use crate::hash::{QuickHash, quick_hash};
 use crate::session::{FileState, Row};
 
-/// A stored row whose file has a new location, to be written back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relink {
-    /// The stored row to update.
     pub row_id: i64,
-    /// Its new path relative to the folder root.
     pub rel_path: PathBuf,
-    /// The file's current size.
     pub size: u64,
-    /// The file's current modification time.
     pub mtime_ns: i64,
 }
 
-/// Result of matching stored rows to scanned entries.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Matching {
-    /// One state per entry, in the same order as the entries.
     pub states: Vec<FileState>,
-    /// Rows to update because their file moved.
     pub relinks: Vec<Relink>,
 }
 
-/// Matches entries to stored rows. Two passes:
-///
-/// 1. Identity: same relative path, size and modification time.
-/// 2. Content: an unmatched file whose quick fingerprint equals an unmatched row's. This
-///    re-links files that were renamed or moved. `hash_of` is only called for unmatched
-///    files, and only while unmatched rows with a fingerprint remain.
-///
-/// Rows that match nothing are left alone: the file may be on a disconnected drive.
 pub fn match_rows(
     entries: &[FileEntry],
     root: &Path,
@@ -61,15 +43,12 @@ pub fn match_rows(
         let rel = relative(&entry.path, root);
         let key = (encode_path(rel), entry.size, entry.mtime_ns());
         if let Some(&row_ix) = by_identity.get(&key) {
-            // `stored` is only borrowed, so the state (with its tags) has to be cloned out.
             states[ix] = stored[row_ix].state.clone();
             matched[ix] = true;
             used[row_ix] = true;
         }
     }
 
-    // Paths still held by stored rows that matched nothing, for example a file that was
-    // overwritten in place. A relink onto such a path would break the unique path rule.
     let occupied: HashSet<Vec<u8>> = stored
         .iter()
         .enumerate()
@@ -113,9 +92,6 @@ pub fn match_rows(
     Matching { states, relinks }
 }
 
-/// Reads the folder's stored states, re-links moved files, and returns one state per
-/// entry. Relinks are written in one transaction. The entries are only borrowed, so a
-/// database error never costs the caller its scan.
 pub fn load_matching(
     conn: &mut Connection,
     root: &Path,
@@ -132,18 +108,12 @@ pub fn load_matching(
     Ok(matching)
 }
 
-/// What the database knows about a folder's files.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Loaded {
-    /// One state per entry, in the same order as the entries.
     pub states: Vec<FileState>,
-    /// Every tag name used by files of the folder, for autocomplete.
     pub known_tags: Vec<String>,
 }
 
-/// States for `entries`, read from the database at `db_path`. With no path, persistence is off
-/// and everything is default. On a database error, everything is default and the error is
-/// returned so the caller can tell the user.
 pub fn states_for(
     db_path: Option<&Path>,
     root: &Path,
@@ -170,7 +140,6 @@ pub fn states_for(
     }
 }
 
-/// Pairs scanned entries with their states. Both must be in the same order.
 pub fn pair_rows(entries: Vec<FileEntry>, states: Vec<FileState>) -> Vec<Row> {
     entries
         .into_iter()
@@ -179,7 +148,6 @@ pub fn pair_rows(entries: Vec<FileEntry>, states: Vec<FileState>) -> Vec<Row> {
         .collect()
 }
 
-/// The path relative to `root`. Falls back to the whole path if it is not under `root`.
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
@@ -270,12 +238,10 @@ mod tests {
     fn relink_onto_a_path_held_by_a_stale_row_is_skipped() {
         let root = Path::new("/r");
         let hash = [4u8; 32];
-        // b.jpg was overwritten in place, so its stored row no longer matches the file on disk.
         let rows = [
             stored(1, "a.jpg", 5, 100, Some(hash), Decision::Keep),
             stored(2, "b.jpg", 6, 200, None, Decision::Keep),
         ];
-        // a.jpg was renamed to b.jpg: its fingerprint matches row 1, but b.jpg is taken.
         let scanned = [entry(root, "b.jpg", 5, 300)];
 
         let result = match_rows(&scanned, root, &rows, |_| Some(hash));
@@ -323,7 +289,6 @@ mod tests {
             .expect("write");
         }
 
-        // Rename outside the app, then reopen: the decision follows the file.
         let renamed = root.join("IMG_1_moved.RAF");
         std::fs::rename(&original, &renamed).expect("rename");
         let mut conn = crate::db::open(&db_path).expect("reopen");
@@ -333,7 +298,6 @@ mod tests {
         assert_eq!(decisions_of(&matching), vec![Decision::Keep]);
         assert_eq!(matching.relinks.len(), 1);
 
-        // The row now points at the new name, so a second load matches by identity.
         let meta = std::fs::metadata(&renamed).expect("stat");
         let again = load_matching(&mut conn, root, &[FileEntry::from_metadata(renamed, &meta)])
             .expect("load again");

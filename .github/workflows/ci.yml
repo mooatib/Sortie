@@ -28,7 +28,6 @@ jobs:
             libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libzstd-dev libva-dev
 
-      # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
       - name: Cache cargo and target
         uses: actions/cache@v4
         with:

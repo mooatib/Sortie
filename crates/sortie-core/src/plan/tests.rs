@@ -34,7 +34,6 @@ fn settings(strategy: Strategy, target: Option<&Path>, pattern: &str) -> OutputS
     }
 }
 
-/// A fresh source folder with the named files, and an empty target folder.
 fn setup(names: &[&str]) -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("src");
@@ -269,7 +268,6 @@ fn names_without_extension_or_with_leading_dot_are_suffixed_sensibly() {
 
 #[test]
 fn a_planned_file_never_overwrites_the_source_of_another_item() {
-    // Organize in place: b.jpg is planned into 2024/, where a different a.jpg already lives.
     let (_t, src, _dst) = setup(&[]);
     write(&src.join("2024").join("a.jpg"));
     write(&src.join("a.jpg"));
@@ -374,8 +372,6 @@ fn deeper_ancestor_that_is_a_file_skips_the_item() {
     assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
 }
 
-/// With pattern `{tag}/{tag}`, a tag of "." renders to nothing, so one plan can hold a file
-/// at `dst/untagged` and another file that needs `dst/untagged` as a folder.
 fn conflict_items(src: &Path) -> (PlanItem, PlanItem) {
     write(&src.join("untagged"));
     write(&src.join("b.jpg"));

@@ -40,11 +40,18 @@ This app moves and renames users' files. A bug here loses data.
 
 ## Rust conventions
 
-- No `unwrap()` / `expect()` in non-test code. Use `?`. Allowed only for a genuinely impossible state, with a comment saying why.
+- No `unwrap()` / `expect()` in non-test code. Use `?`. Allowed only for a genuinely impossible state, and then use `expect("<why this cannot happen>")` so the message carries the reason instead of a comment.
 - Errors: `thiserror` for typed errors in `sortie-core`, `anyhow` only at the binary boundary.
-- No `unsafe` without discussing it first and documenting the invariant.
+- No `unsafe` without discussing it first. The invariant goes in the discussion and the PR description, not in a comment.
 - Prefer borrowing and plain owned structs. Do not reach for `Rc<RefCell<_>>`, `Arc<Mutex<_>>`, or sprinkled `.clone()` to get past the borrow checker. If the borrow checker is fighting you, stop and explain the design problem to the maintainer instead.
-- Small modules, small functions, explicit types at public boundaries. Public items get a one-line doc comment.
+- Small modules, small functions, explicit types at public boundaries.
+
+## Comments (banned)
+
+- Never write comments, with no exceptions. This covers `//`, `/* */`, `///`, `//!`, `TODO`/`FIXME`/`SAFETY` notes, commented-out code, section dividers, and comments in tests, `Cargo.toml` and other config files you edit. If you feel one is needed, rename, retype or split the code instead.
+- Do not add comments to code you touch, and do not strip existing comments from code you are not otherwise changing.
+- Teaching-mode explanations and design rationale go in the chat reply or PR description, never in the code.
+- `#[allow(...)]` and similar attributes are fine; give the reason in the PR description.
 - Add dependencies sparingly: state why the dependency is needed and what was considered, before adding it.
 
 ## GPUI conventions
@@ -76,7 +83,7 @@ Also: new core logic has unit tests, new file operations have undo tests, and th
 
 ## Teaching mode
 
-The maintainer is learning Rust through this project. When you write non-trivial Rust:
+The maintainer is learning Rust through this project. When you write non-trivial Rust, explain in your reply, never in code comments:
 
 - Briefly explain ownership, borrowing, lifetime or trait choices that are not obvious, in plain language.
 - When you pick `clone`, `Arc`, `Box`, or a lifetime annotation, say why it is needed.

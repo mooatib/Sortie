@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Remove a task worktree and its branch, only if the branch is merged.
-# Detects normal merges and squash merges.
-# usage: scripts/wt-clean.sh <name>
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -28,12 +25,12 @@ fi
 
 merged=no
 if git -C "$root" merge-base --is-ancestor "$branch" origin/main; then
-  merged=yes   # regular or fast-forward merge
+  merged=yes
 elif ! git -C "$root" cherry origin/main "$branch" | grep -q '^+'; then
-  merged=yes   # every commit has an equivalent on main (rebase merge)
+  merged=yes
 elif command -v gh >/dev/null 2>&1 \
   && [ -n "$(gh pr list --head "$branch" --state merged --json number --jq '.[].number' 2>/dev/null)" ]; then
-  merged=yes   # squash merge: GitHub says the PR was merged
+  merged=yes
 fi
 
 if [ "$merged" != yes ]; then
@@ -41,9 +38,6 @@ if [ "$merged" != yes ]; then
   exit 1
 fi
 
-# No --force: git refuses if the worktree has uncommitted changes.
 git -C "$root" worktree remove "$dir"
-# -D is safe here: merged-ness was verified above (git's own -d check
-# cannot see squash merges).
 git -C "$root" branch -D "$branch"
 echo "removed $dir and $branch"

@@ -1,10 +1,3 @@
-//! A one-line text input for typing tags, with an autocomplete dropdown.
-//!
-//! Hand-built on plain GPUI, following `gpui/examples/input.rs`: an `Element` shapes and paints
-//! the text, and `EntityInputHandler` lets the OS deliver typed text (including IME input).
-//! Differences from the example: caret movement is by `char`, not grapheme cluster (no extra
-//! dependency), and the input owns a list of suggestions that the window fills in.
-
 use std::ops::Range;
 
 use gpui::{
@@ -18,60 +11,36 @@ use gpui::{
 actions!(
     tag_input,
     [
-        /// Adds the typed tag (or the highlighted suggestion).
         Submit,
-        /// Gives the keyboard back to the file list.
         Cancel,
-        /// Deletes the character before the caret.
         Backspace,
-        /// Deletes the character after the caret.
         Delete,
-        /// Moves the caret left.
         Left,
-        /// Moves the caret right.
         Right,
-        /// Extends the text selection left.
         SelectLeft,
-        /// Extends the text selection right.
         SelectRight,
-        /// Selects all the text.
         SelectAll,
-        /// Moves the caret to the start.
         Home,
-        /// Moves the caret to the end.
         End,
-        /// Pastes the clipboard text.
         Paste,
-        /// Cuts the selected text.
         Cut,
-        /// Copies the selected text.
         Copy,
-        /// Highlights the next suggestion.
         HighlightNext,
-        /// Highlights the previous suggestion.
         HighlightPrevious,
     ]
 );
 
-/// The key context of the input. Window-level key bindings exclude it, so typing a digit or
-/// `p` here does not rate or keep a file.
 pub const KEY_CONTEXT: &str = "TagInput";
 
-/// What the input tells the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagInputEvent {
-    /// The text changed, or the input gained focus: the window should refresh the suggestions.
     NeedsSuggestions,
-    /// The user confirmed this text (typed, or a chosen suggestion). Not yet validated.
     Submitted(String),
-    /// The user pressed Escape.
     Cancelled,
 }
 
-/// Most suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 6;
 
-/// The tag text field.
 pub struct TagInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -88,7 +57,6 @@ pub struct TagInput {
 impl EventEmitter<TagInputEvent> for TagInput {}
 
 impl TagInput {
-    /// An empty input.
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
@@ -104,12 +72,10 @@ impl TagInput {
         }
     }
 
-    /// The text typed so far.
     pub fn text(&self) -> &str {
         &self.content
     }
 
-    /// Replaces the suggestion list shown in the dropdown.
     pub fn set_suggestions(&mut self, suggestions: Vec<String>, cx: &mut Context<Self>) {
         if self.suggestions != suggestions {
             self.suggestions = suggestions;
@@ -118,7 +84,6 @@ impl TagInput {
         }
     }
 
-    /// Confirms the highlighted suggestion, or else the typed text, and clears the field.
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self
             .highlight
@@ -128,8 +93,6 @@ impl TagInput {
     }
 
     fn submit_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        // Keep the text (so it can be edited) when it is not a valid tag name; the window
-        // shows no notice for this case, the field simply stays as it is.
         if sortie_core::tags::normalize_tag(&text).is_err() {
             return;
         }
@@ -159,7 +122,6 @@ impl TagInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Up from the first suggestion goes back to "no suggestion", i.e. the typed text.
         self.highlight = match self.highlight {
             Some(0) | None => None,
             Some(ix) => Some(ix - 1),
@@ -204,8 +166,6 @@ impl TagInput {
         self.move_to(self.content.len(), window, cx);
     }
 
-    /// Deletes the selection, or the character before the caret. Only edits the text in this
-    /// field: it never touches the tags of any file, even when the field is empty.
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
@@ -360,7 +320,6 @@ impl TagInput {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
-    /// Byte offset of the character boundary before `offset`.
     fn previous_boundary(&self, offset: usize) -> usize {
         self.content[..offset]
             .char_indices()
@@ -368,7 +327,6 @@ impl TagInput {
             .map_or(0, |(ix, _)| ix)
     }
 
-    /// Byte offset of the character boundary after `offset`.
     fn next_boundary(&self, offset: usize) -> usize {
         self.content[offset..]
             .chars()
@@ -376,7 +334,6 @@ impl TagInput {
             .map_or(self.content.len(), |c| offset + c.len_utf8())
     }
 
-    /// Empties the field.
     fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;
@@ -391,7 +348,6 @@ impl TagInput {
         cx.notify();
     }
 
-    /// Called after any edit of the text.
     fn text_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.highlight = None;
         window.notify_text_input_changed(&self.focus_handle);
@@ -474,7 +430,6 @@ impl EntityInputHandler for TagInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        // Keep the field a single line: a newline would be invisible and break the tag.
         let new_text = new_text.replace(['\n', '\r'], " ");
         self.content =
             (self.content[0..range.start].to_owned() + &new_text + &self.content[range.end..])
@@ -498,7 +453,6 @@ impl EntityInputHandler for TagInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        // Single-line field: no line breaks, same as `replace_text_in_range`.
         let new_text = new_text.replace(['\n', '\r'], " ");
         let new_text = new_text.as_str();
 
@@ -576,7 +530,6 @@ impl EntityInputHandler for TagInput {
     }
 }
 
-/// The element that shapes and paints the text and the caret.
 struct TextElement {
     input: Entity<TagInput>,
 }
@@ -734,8 +687,6 @@ impl Element for TextElement {
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        // A paint error (for example a missing glyph atlas) cannot be reported from here, and
-        // the next frame draws again, so it is ignored.
         let _ = line.paint(
             bounds.origin,
             window.line_height(),
@@ -751,7 +702,6 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
 
-        // The placeholder is not real text, so it must not be used for hit testing.
         let is_empty = self.input.read(cx).content.is_empty();
         self.input.update(cx, |input, _cx| {
             input.last_layout = (!is_empty).then_some(line);
@@ -776,7 +726,6 @@ impl Render for TagInput {
                 .border_1()
                 .border_color(rgb(0x444444))
                 .children(self.suggestions.iter().enumerate().map(|(ix, name)| {
-                    // The closure below outlives this render call, so it needs its own copy.
                     let chosen = name.clone();
                     div()
                         .id(ix)
@@ -785,8 +734,6 @@ impl Render for TagInput {
                         .cursor_pointer()
                         .when(self.highlight == Some(ix), |item| item.bg(rgb(0x2d4f7c)))
                         .hover(|item| item.bg(rgb(0x3a3a3a)))
-                        // Mouse down, not click: the input must keep focus and the suggestion
-                        // must be used before anything else sees the press.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, window, cx| {

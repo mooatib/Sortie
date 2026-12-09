@@ -1,5 +1,3 @@
-//! Low-level reads and updates on the `folders` and `files` tables.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -12,24 +10,16 @@ use crate::hash::QuickHash;
 use crate::session::FileState;
 use crate::tags::{Label, Rating, TagSet};
 
-/// A stored file state, as read from the database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredRow {
-    /// Primary key, used to update the row when the file is re-linked.
     pub id: i64,
-    /// Path relative to the folder root.
     pub rel_path: PathBuf,
-    /// Size when the decision was saved.
     pub size: u64,
-    /// Modification time when the decision was saved.
     pub mtime_ns: i64,
-    /// Quick fingerprint, if one was computed when saving.
     pub quick_hash: Option<QuickHash>,
-    /// The saved decision, rating, label and tags.
     pub state: FileState,
 }
 
-/// Returns the id of the folder row for `root`, creating the row if needed.
 pub fn folder_id(conn: &Connection, root: &Path) -> Result<i64, DbError> {
     let bytes = encode_path(root);
     conn.execute(
@@ -44,7 +34,6 @@ pub fn folder_id(conn: &Connection, root: &Path) -> Result<i64, DbError> {
     Ok(id)
 }
 
-/// Every stored file state for one folder, with its tags.
 pub fn load_rows(conn: &Connection, folder_id: i64) -> Result<Vec<StoredRow>, DbError> {
     let mut tags_by_file = load_file_tags(conn, folder_id)?;
     let mut statement = conn.prepare(
@@ -69,7 +58,6 @@ pub fn load_rows(conn: &Connection, folder_id: i64) -> Result<Vec<StoredRow>, Db
                 decision: Decision::from_db(decision),
                 rating: Rating::from_db(rating),
                 label: Label::from_db(label),
-                // Each file's tags are moved out of the map, not cloned: a file has one row.
                 tags: TagSet::from_names(tags_by_file.remove(&id).unwrap_or_default()),
             },
         })
@@ -77,7 +65,6 @@ pub fn load_rows(conn: &Connection, folder_id: i64) -> Result<Vec<StoredRow>, Db
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Tag names per file id, for the files of one folder.
 fn load_file_tags(conn: &Connection, folder_id: i64) -> Result<HashMap<i64, Vec<String>>, DbError> {
     let mut statement = conn.prepare(
         "SELECT ft.file_id, t.name FROM file_tags ft
@@ -96,7 +83,6 @@ fn load_file_tags(conn: &Connection, folder_id: i64) -> Result<HashMap<i64, Vec<
     Ok(map)
 }
 
-/// Every distinct tag name used by files of one folder, for autocomplete.
 pub fn load_tag_names(conn: &Connection, folder_id: i64) -> Result<Vec<String>, DbError> {
     let mut statement = conn.prepare(
         "SELECT DISTINCT t.name FROM tags t
@@ -108,7 +94,6 @@ pub fn load_tag_names(conn: &Connection, folder_id: i64) -> Result<Vec<String>, 
     Ok(names.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Points an existing row at a file's new location after it was moved or renamed.
 pub fn relocate(
     conn: &Connection,
     row_id: i64,
