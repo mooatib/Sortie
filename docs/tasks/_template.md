@@ -1,6 +1,7 @@
 # Task: <name>
 
-Copy to `docs/tasks/<name>.md`, then run `scripts/wt.sh <name>`.
+Used by /task: `scripts/wt.sh <name>` creates the worktree first; then copy this file to
+`docs/tasks/<name>.md` inside the worktree and fill it in.
 
 ## Goal
 
