@@ -37,7 +37,11 @@ pub fn undo_run(
         undone: 0,
         problems: Vec::new(),
     };
-    for op in ops.iter().rev().filter(|op| op.state == OpState::Done) {
+    for op in ops
+        .iter()
+        .rev()
+        .filter(|op| matches!(op.state, OpState::Done | OpState::UndoFailed))
+    {
         let outcome = match op.kind {
             JournalKind::Copy => undo_copy(op, trash),
             JournalKind::Mkdir => undo_mkdir(&op.destination),
@@ -66,9 +70,7 @@ fn undo_copy(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
     let destination = &op.destination;
     match fs::symlink_metadata(destination) {
         Ok(_) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err("already gone".to_string());
-        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(format!("cannot inspect the copy: {err}")),
     }
     if !matches_journal(destination, op) {
@@ -89,7 +91,7 @@ fn matches_journal(path: &Path, op: &JournalOp) -> bool {
 fn undo_mkdir(path: &Path) -> Result<(), String> {
     match fs::remove_dir(path) {
         Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Err("already gone".to_string()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(format!("folder kept: {err}")),
     }
 }

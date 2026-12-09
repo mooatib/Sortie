@@ -128,8 +128,12 @@ impl<'a> Journal<'a> {
         let id = self
             .conn
             .query_row(
-                "SELECT id FROM runs WHERE state IN (?1, ?2) ORDER BY id DESC LIMIT 1",
-                params![RunState::Finished.as_str(), RunState::Cancelled.as_str()],
+                "SELECT id FROM runs WHERE state IN (?1, ?2, ?3) ORDER BY id DESC LIMIT 1",
+                params![
+                    RunState::Finished.as_str(),
+                    RunState::Cancelled.as_str(),
+                    RunState::PartlyUndone.as_str()
+                ],
                 |row| row.get(0),
             )
             .optional()?;

@@ -187,7 +187,7 @@ fn cancel_mid_run_keeps_copies_and_undo_removes_them() {
 }
 
 #[test]
-fn undo_refuses_a_modified_copy_and_reports_a_missing_one() {
+fn undo_refuses_a_modified_copy_and_treats_a_missing_one_as_undone() {
     let setup = Setup::new();
     let a = setup.source("a.jpg", b"alpha");
     let b = setup.source("b.jpg", b"beta");
@@ -204,11 +204,9 @@ fn undo_refuses_a_modified_copy_and_reports_a_missing_one() {
     fs::write(setup.out("a.jpg"), b"edited by the user").expect("edit");
     fs::remove_file(setup.out("b.jpg")).expect("remove");
     let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
-    assert_eq!(undo.undone, 1);
-    assert_eq!(undo.problems.len(), 2);
-    let messages: Vec<&str> = undo.problems.iter().map(|(_, m)| m.as_str()).collect();
-    assert!(messages.contains(&"modified since copy"));
-    assert!(messages.contains(&"already gone"));
+    assert_eq!(undo.undone, 2);
+    assert_eq!(undo.problems.len(), 1);
+    assert_eq!(undo.problems[0].1, "modified since copy");
     assert_eq!(
         fs::read(setup.out("a.jpg")).expect("a"),
         b"edited by the user"
@@ -219,6 +217,61 @@ fn undo_refuses_a_modified_copy_and_reports_a_missing_one() {
             .run_state(report.run_id)
             .expect("s"),
         Some(RunState::PartlyUndone)
+    );
+}
+
+#[test]
+fn a_partly_undone_run_can_be_retried_after_the_conflict_is_resolved() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let b = setup.source("b.jpg", b"beta");
+    let plan = plan_of(
+        vec![
+            copy_op(&a, &setup.out("a.jpg")),
+            copy_op(&b, &setup.out("b.jpg")),
+        ],
+        vec![],
+    );
+    let report = setup.run(&plan);
+    fs::write(setup.out("a.jpg"), b"edited").expect("edit");
+    let first = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(first.problems.len(), 1);
+    let journal = Journal::new(&setup.conn);
+    assert_eq!(
+        journal.last_undoable_run().expect("last"),
+        Some(report.run_id)
+    );
+    fs::write(setup.out("a.jpg"), b"alpha").expect("restore");
+    let second = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo again");
+    assert_eq!(second.undone, 1);
+    assert!(second.problems.is_empty());
+    assert!(!setup.out("a.jpg").exists());
+    assert_eq!(
+        journal.run_state(report.run_id).expect("s"),
+        Some(RunState::Undone)
+    );
+    assert_eq!(journal.last_undoable_run().expect("last"), None);
+}
+
+#[test]
+fn undo_counts_an_already_removed_folder_as_undone() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let folder = setup.out("made");
+    let plan = plan_of(
+        vec![copy_op(&a, &folder.join("a.jpg"))],
+        vec![folder.clone()],
+    );
+    let report = setup.run(&plan);
+    fs::remove_dir_all(&folder).expect("remove");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 2);
+    assert!(undo.problems.is_empty());
+    assert_eq!(
+        Journal::new(&setup.conn)
+            .run_state(report.run_id)
+            .expect("s"),
+        Some(RunState::Undone)
     );
 }
 
