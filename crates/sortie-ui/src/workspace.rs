@@ -9,8 +9,8 @@ use gpui::{
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
 use sortie_core::{
-    Change, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey, SortOrder,
-    normalize_tag, read_metadata, scan,
+    Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
+    SortOrder, keep_items, normalize_tag, read_metadata, scan,
 };
 
 use crate::actions::{
@@ -18,10 +18,11 @@ use crate::actions::{
     MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectAll, SelectDown, SelectNext,
     SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
     SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
-    SortByModified, SortByName, SortBySize, SortByType, ToggleGrid, ToggleSubfolders, ZoomIn,
-    ZoomOut, ZoomToActual,
+    ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid, ToggleSubfolders,
+    ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
+use crate::process_panel::{CloseRequested, ProcessPanel};
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
@@ -68,6 +69,8 @@ pub struct SortieWindow {
     info: Option<(PathBuf, Metadata)>,
     /// Incremented for every selection. A metadata read from an older selection is dropped.
     info_generation: u64,
+    /// The Process preview, while it is open. It covers the other views.
+    process: Option<Entity<ProcessPanel>>,
     focus: FocusHandle,
     /// Saves pending decisions when the app quits.
     _quit_hook: Subscription,
@@ -147,12 +150,40 @@ impl SortieWindow {
             tag_input,
             info: None,
             info_generation: 0,
+            process: None,
             focus,
             _quit_hook: quit_hook,
             _selection_hook: selection_hook,
             _tag_input_hook: tag_input_hook,
             _tag_focus_hook: tag_focus_hook,
         }
+    }
+
+    /// Opens the Process preview for the files marked Keep, if it is not open already.
+    fn show_process(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(root), None) = (self.folder.clone(), &self.process) else {
+            return;
+        };
+        // Dates start as the file's modification time (memory only); the panel reads EXIF
+        // dates in the background.
+        let items = keep_items(self.list.read(cx).session().rows(), |row| {
+            row.entry.modified.and_then(CivilDate::from_system_time)
+        });
+        let panel = cx.new(|cx| ProcessPanel::new(root, items, cx));
+        cx.subscribe_in(
+            &panel,
+            window,
+            |this, _panel, _event: &CloseRequested, window, cx| {
+                this.process = None;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            },
+        )
+        .detach();
+        let handle = panel.focus_handle(cx);
+        window.focus(&handle, cx);
+        self.process = Some(panel);
+        cx.notify();
     }
 
     /// Shows the selected file in the viewer, with its neighbours decoded in advance.
@@ -548,6 +579,9 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
                 this.open_folder(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowProcess, window, cx| {
+                this.show_process(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
             }))
@@ -671,5 +705,6 @@ impl Render for SortieWindow {
                 &self.tag_input,
                 cx,
             ))
+            .children(self.process.clone())
     }
 }
