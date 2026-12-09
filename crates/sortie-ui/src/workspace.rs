@@ -10,6 +10,7 @@ use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, scan,
 };
+use sortie_core::{OsTrash, recover_interrupted};
 
 use crate::actions::{
     ClearLabel, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel, FocusTagInput,
@@ -79,6 +80,20 @@ impl SortieWindow {
             }
         });
 
+        if let Some(path) = db_path.clone() {
+            cx.background_spawn(async move {
+                let recovered = db::open(&path)
+                    .map_err(|err| err.to_string())
+                    .and_then(|conn| {
+                        recover_interrupted(&conn, &OsTrash).map_err(|err| err.to_string())
+                    });
+                if let Err(message) = recovered {
+                    eprintln!("could not recover interrupted runs: {message}");
+                }
+            })
+            .detach();
+        }
+
         let notice = match db_path {
             Some(_) => None,
             None => Some("No data folder found: decisions will not be saved.".to_string()),
@@ -138,7 +153,8 @@ impl SortieWindow {
         let items = keep_items(self.list.read(cx).session().rows(), |row| {
             row.entry.modified.and_then(CivilDate::from_system_time)
         });
-        let panel = cx.new(|cx| ProcessPanel::new(root, items, cx));
+        let db_path = self.db_path.clone();
+        let panel = cx.new(|cx| ProcessPanel::new(root, items, db_path, cx));
         cx.subscribe_in(
             &panel,
             window,
