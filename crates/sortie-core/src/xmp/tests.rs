@@ -184,3 +184,51 @@ fn is_empty_reports_nothing_to_write() {
     assert!(!meta(0, Label::Red, &[]).is_empty());
     assert!(!meta(0, Label::None, &["a"]).is_empty());
 }
+
+#[test]
+fn plain_text_subject_is_kept_as_keywords() {
+    let existing = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF {NS}><rdf:Description rdf:about=\"\"><dc:subject>red, blue ,</dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    let out = render(Some(&existing), &meta(0, Label::None, &["Blue", "Sky"]));
+    assert_eq!(out.matches("<dc:subject>").count(), 1);
+    assert!(out.contains(
+        "<dc:subject><rdf:Bag><rdf:li>red</rdf:li><rdf:li>blue</rdf:li><rdf:li>Sky</rdf:li></rdf:Bag></dc:subject>"
+    ));
+}
+
+#[test]
+fn managed_properties_under_a_default_namespace_are_recognised() {
+    let existing = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns=\"http://ns.adobe.com/xap/1.0/\"><Rating>2</Rating><Label>Blue</Label></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let out = render(Some(existing), &meta(4, Label::None, &[]));
+    assert_eq!(out.matches("Rating>").count(), 2);
+    assert!(out.contains("<xmp:Rating>4</xmp:Rating>"));
+    assert!(out.contains("<xmp:Label>Blue</xmp:Label>"));
+    assert!(!out.contains("<Rating>"));
+    assert!(!out.contains("<Label>"));
+}
+
+#[test]
+fn a_nested_description_does_not_disturb_the_outer_one() {
+    let existing = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF {NS} xmlns:crs=\"urn:c\"><rdf:Description rdf:about=\"\"><crs:Thing><rdf:Description crs:Inner=\"1\"/></crs:Thing><xmp:Rating>1</xmp:Rating><dc:subject><rdf:Bag><rdf:li>old</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    let out = render(Some(&existing), &meta(3, Label::None, &["new"]));
+    assert!(out.contains("<crs:Thing><rdf:Description crs:Inner=\"1\"/></crs:Thing>"));
+    assert_eq!(out.matches("<xmp:Rating>").count(), 1);
+    assert!(out.contains("<xmp:Rating>3</xmp:Rating>"));
+    assert_eq!(out.matches("<dc:subject>").count(), 1);
+    assert!(out.contains("<rdf:li>old</rdf:li><rdf:li>new</rdf:li>"));
+}
+
+#[test]
+fn a_prefix_bound_to_another_namespace_is_not_rebound() {
+    let existing = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:xmp=\"urn:other\" xmlns:dc=\"urn:other2\"><rdf:Description rdf:about=\"\" xmp:Thing=\"1\"/></rdf:RDF></x:xmpmeta>";
+    let out = render(Some(existing), &meta(2, Label::None, &["a"]));
+    assert!(out.contains("xmp:Thing=\"1\""));
+    assert!(out.contains("xmlns:xmp1=\"http://ns.adobe.com/xap/1.0/\""));
+    assert!(out.contains("xmlns:dc1=\"http://purl.org/dc/elements/1.1/\""));
+    assert!(out.contains("<xmp1:Rating>2</xmp1:Rating>"));
+    assert!(out.contains("<dc1:subject>"));
+    assert!(!out.contains("<xmp:Rating>"));
+}

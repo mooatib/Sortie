@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use quick_xml::XmlVersion;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
@@ -20,6 +22,25 @@ enum Managed {
 pub(super) struct Prefixes {
     xmp: Vec<String>,
     dc: Vec<String>,
+    bound: HashSet<String>,
+    xmp_default: bool,
+    dc_default: bool,
+    xmp_write: String,
+    dc_write: String,
+}
+
+fn free_prefix(wanted: &str, bound: &HashSet<String>) -> String {
+    if !bound.contains(wanted) {
+        return wanted.to_string();
+    }
+    let mut n: u32 = 1;
+    loop {
+        let candidate = format!("{wanted}{n}");
+        if !bound.contains(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 impl Prefixes {
@@ -31,36 +52,66 @@ impl Prefixes {
             };
             for attr in start.attributes() {
                 let attr = attr.map_err(malformed)?;
-                let Some(prefix) = attr.key.as_ref().strip_prefix(b"xmlns:") else {
-                    continue;
+                let key = attr.key.as_ref();
+                let prefix = match key.strip_prefix(b"xmlns:") {
+                    Some(prefix) => Some(String::from_utf8_lossy(prefix).into_owned()),
+                    None if key == b"xmlns" => None,
+                    None => continue,
                 };
-                let prefix = String::from_utf8_lossy(prefix).into_owned();
                 let uri = attr
                     .normalized_value(XmlVersion::Implicit1_0)
                     .map_err(malformed)?;
-                if uri == XMP_NS {
-                    prefixes.xmp.push(prefix);
-                } else if uri == DC_NS {
-                    prefixes.dc.push(prefix);
-                }
+                prefixes.bind(prefix, &uri);
             }
         }
+        prefixes.xmp_write = match prefixes.xmp.first() {
+            Some(prefix) => prefix.clone(),
+            None => free_prefix("xmp", &prefixes.bound),
+        };
+        prefixes.dc_write = match prefixes.dc.first() {
+            Some(prefix) => prefix.clone(),
+            None => free_prefix("dc", &prefixes.bound),
+        };
         Ok(prefixes)
     }
 
+    fn bind(&mut self, prefix: Option<String>, uri: &str) {
+        match prefix {
+            Some(prefix) => {
+                if uri == XMP_NS {
+                    self.xmp.push(prefix.clone());
+                } else if uri == DC_NS {
+                    self.dc.push(prefix.clone());
+                }
+                self.bound.insert(prefix);
+            }
+            None => {
+                self.xmp_default |= uri == XMP_NS;
+                self.dc_default |= uri == DC_NS;
+            }
+        }
+    }
+
     pub(super) fn xmp_prefix(&self) -> &str {
-        self.xmp.first().map_or("xmp", String::as_str)
+        &self.xmp_write
     }
 
     pub(super) fn dc_prefix(&self) -> &str {
-        self.dc.first().map_or("dc", String::as_str)
+        &self.dc_write
     }
 
-    fn kind_of(&self, name: QName<'_>) -> Option<Managed> {
-        let raw = name.prefix()?;
-        let prefix = std::str::from_utf8(raw.as_ref()).ok()?;
-        let in_xmp = self.xmp.iter().any(|known| known == prefix);
-        let in_dc = self.dc.iter().any(|known| known == prefix);
+    fn kind_of(&self, name: QName<'_>, attribute: bool) -> Option<Managed> {
+        let (in_xmp, in_dc) = match name.prefix() {
+            Some(raw) => {
+                let prefix = std::str::from_utf8(raw.as_ref()).ok()?;
+                (
+                    self.xmp.iter().any(|known| known == prefix),
+                    self.dc.iter().any(|known| known == prefix),
+                )
+            }
+            None if attribute => return None,
+            None => (self.xmp_default, self.dc_default),
+        };
         match name.local_name().as_ref() {
             b"Rating" if in_xmp => Some(Managed::Rating),
             b"Label" if in_xmp => Some(Managed::Label),
@@ -95,6 +146,7 @@ struct Skip {
     kind: Managed,
     end_depth: usize,
     text: String,
+    saw_item: bool,
 }
 
 struct Walker<'p> {
@@ -166,7 +218,7 @@ impl Walker<'_> {
 
     fn managed_child(&self, start: &BytesStart<'_>) -> Option<Managed> {
         if self.in_description == Some(self.depth) {
-            self.prefixes.kind_of(start.name())
+            self.prefixes.kind_of(start.name(), false)
         } else {
             None
         }
@@ -190,11 +242,12 @@ impl Walker<'_> {
                 kind,
                 end_depth: self.depth,
                 text: String::new(),
+                saw_item: false,
             });
             return Ok(());
         }
         let name = start.name();
-        let event = if local_is(name, b"Description") {
+        let event = if local_is(name, b"Description") && self.in_description.is_none() {
             let stripped = self.strip(&start)?;
             if self.target.is_none() {
                 self.target = Some(Target::Description {
@@ -221,7 +274,7 @@ impl Walker<'_> {
             return Ok(());
         }
         let name = start.name();
-        if local_is(name, b"Description") {
+        if local_is(name, b"Description") && self.in_description.is_none() {
             let stripped = self.strip(&start)?;
             if self.target.is_none() {
                 self.target = Some(Target::Description {
@@ -271,7 +324,7 @@ impl Walker<'_> {
         kept.clear_attributes();
         for attr in start.attributes() {
             let attr = attr.map_err(malformed)?;
-            match self.prefixes.kind_of(attr.key) {
+            match self.prefixes.kind_of(attr.key, true) {
                 Some(Managed::Rating) => {
                     let value = attr
                         .normalized_value(XmlVersion::Implicit1_0)
@@ -300,6 +353,7 @@ impl Walker<'_> {
             Event::Start(start) => {
                 self.depth += 1;
                 if local_is(start.name(), b"li") {
+                    skip.saw_item = true;
                     skip.text.clear();
                 }
             }
@@ -339,6 +393,10 @@ impl Walker<'_> {
                 self.found.rating = non_empty(&skip.text).or(self.found.rating.take())
             }
             Managed::Label => self.found.label = non_empty(&skip.text).or(self.found.label.take()),
+            Managed::Subject if !skip.saw_item => {
+                let words = skip.text.split(',').filter_map(non_empty);
+                self.found.keywords.extend(words);
+            }
             Managed::Subject => {}
         }
     }
