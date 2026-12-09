@@ -146,7 +146,7 @@ pub enum PlanError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidecarBase {
     New,
-    FromSource(PathBuf),
+    FromSource { path: PathBuf, hash: QuickHash },
     Merge { previous_hash: QuickHash },
 }
 

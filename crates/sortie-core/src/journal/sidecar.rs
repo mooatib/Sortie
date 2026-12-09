@@ -15,7 +15,7 @@ struct Written {
     hash: QuickHash,
 }
 
-fn temp_path_for(target: &Path, op_id: i64) -> PathBuf {
+pub(super) fn temp_path_for(target: &Path, op_id: i64) -> PathBuf {
     let mut name = OsString::from(".");
     name.push(target.file_name().unwrap_or_default());
     name.push(format!(".sortie-{op_id}.tmp"));
@@ -63,14 +63,19 @@ fn back_up(
     journal: &Journal<'_>,
     op: &JournalOp,
     planned: &PlannedSidecar,
+    previous_hash: &QuickHash,
     backups: &Path,
 ) -> Result<(), String> {
     fs::create_dir_all(backups).map_err(|err| format!("cannot create the backup folder: {err}"))?;
     let mut name = OsString::from(format!("{}-", op.id));
     name.push(planned.path.file_name().unwrap_or_default());
     let backup = backups.join(name);
-    copy_file(&planned.path, &backup)
+    let copied = copy_file(&planned.path, &backup)
         .map_err(|err| format!("cannot back up the sidecar: {err}"))?;
+    if copied.hash != *previous_hash {
+        let _ = fs::remove_file(&backup);
+        return Err("the sidecar changed since it was planned".to_string());
+    }
     journal
         .set_source(op.id, &backup)
         .map_err(|err| err.to_string())
@@ -88,8 +93,16 @@ fn merge_over(
         Ok(_) => return Err("the sidecar changed since it was planned".to_string()),
         Err(err) => return Err(format!("cannot read the sidecar: {err}")),
     }
-    back_up(journal, op, planned, backups)?;
+    back_up(journal, op, planned, previous_hash, backups)?;
     replace_existing(planned, op.id)
+}
+
+fn verify_source(path: &Path, expected: &QuickHash) -> Result<(), String> {
+    match hash_file(path) {
+        Ok((_, hash)) if hash == *expected => Ok(()),
+        Ok(_) => Err("the source sidecar changed since it was planned".to_string()),
+        Err(err) => Err(format!("cannot read the source sidecar: {err}")),
+    }
 }
 
 fn apply(
@@ -100,7 +113,11 @@ fn apply(
     trash: &dyn Trash,
 ) -> Result<Written, String> {
     match &planned.base {
-        SidecarBase::New | SidecarBase::FromSource(_) => publish_new(planned, op.id, trash)?,
+        SidecarBase::New => publish_new(planned, op.id, trash)?,
+        SidecarBase::FromSource { path, hash } => {
+            verify_source(path, hash)?;
+            publish_new(planned, op.id, trash)?;
+        }
         SidecarBase::Merge { previous_hash } => {
             merge_over(journal, op, planned, previous_hash, backups)?;
         }

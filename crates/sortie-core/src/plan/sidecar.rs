@@ -54,9 +54,13 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
     if source_sidecar != target
         && let Some(bytes) = read_existing(source_sidecar)?
     {
+        let hash = *blake3::hash(&bytes).as_bytes();
         return Ok(Base {
             existing: Some(bytes),
-            kind: SidecarBase::FromSource(source_sidecar.to_path_buf()),
+            kind: SidecarBase::FromSource {
+                path: source_sidecar.to_path_buf(),
+                hash,
+            },
         });
     }
     Ok(Base {

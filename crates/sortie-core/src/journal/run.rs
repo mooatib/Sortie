@@ -77,6 +77,11 @@ pub fn execute(
     let mut finished = 0;
     let mut processed: HashSet<PathBuf> = HashSet::new();
     let mut planned_sidecars = plan.sidecars.iter();
+    let planned_destinations: HashSet<&Path> = plan
+        .operations
+        .iter()
+        .map(|op| op.destination.as_path())
+        .collect();
     for op in &ops {
         if cancel.is_cancelled() {
             report.cancelled = true;
@@ -101,7 +106,7 @@ pub fn execute(
                 let Some(planned) = planned_sidecars.next() else {
                     continue;
                 };
-                if media_ready(plan, &processed, &planned.media) {
+                if media_ready(&planned_destinations, &processed, &planned.media) {
                     write_sidecar(&journal, op, planned, backups, trash, &mut report)?;
                 } else {
                     skip_sidecar(&journal, op)?;
@@ -118,12 +123,15 @@ pub fn execute(
     Ok(report)
 }
 
-fn media_ready(plan: &OperationPlan, processed: &HashSet<PathBuf>, media: &Path) -> bool {
+fn media_ready(
+    planned_destinations: &HashSet<&Path>,
+    processed: &HashSet<PathBuf>,
+    media: &Path,
+) -> bool {
     if processed.contains(media) {
         return true;
     }
-    let planned_here = plan.operations.iter().any(|op| op.destination == media);
-    !planned_here && fs::symlink_metadata(media).is_ok()
+    !planned_destinations.contains(media) && fs::symlink_metadata(media).is_ok()
 }
 
 fn make_dir(

@@ -96,6 +96,14 @@ impl<'a> Journal<'a> {
                     encode_path(&sidecar.path),
                     OpState::Planned.as_str(),
                 ])?;
+                tx.execute(
+                    "UPDATE journal_ops SET size = ?1, hash = ?2 WHERE id = ?3",
+                    params![
+                        i64::try_from(sidecar.content.len()).unwrap_or(i64::MAX),
+                        blake3::hash(&sidecar.content).as_bytes().as_slice(),
+                        tx.last_insert_rowid(),
+                    ],
+                )?;
                 seq += 1;
             }
         }

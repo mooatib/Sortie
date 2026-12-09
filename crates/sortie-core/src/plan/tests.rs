@@ -923,7 +923,10 @@ fn sidecar_next_to_the_source_is_merged_but_left_alone() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert_eq!(
         plan.sidecars[0].base,
-        SidecarBase::FromSource(src.join("a.xmp"))
+        SidecarBase::FromSource {
+            path: src.join("a.xmp"),
+            hash: hash_of(existing)
+        }
     );
     let text = String::from_utf8(plan.sidecars[0].content.clone()).unwrap();
     assert!(text.contains("<xmp:Label>Blue</xmp:Label>"));

@@ -511,11 +511,12 @@ impl ProcessPanel {
             }
             RunStatus::Finished(report) => {
                 let head = format!(
-                    "{} {} {}, {} sidecars written, {} failed{}",
+                    "{} {} {}, {} {} written, {} failed{}",
                     report.done,
                     plural(report.done),
                     self.settings.strategy.past(),
                     report.sidecars,
+                    sidecar_noun(report.sidecars),
                     report.failed.len(),
                     if report.cancelled { ", cancelled" } else { "" }
                 );
@@ -744,6 +745,10 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "file" } else { "files" }
 }
 
+fn sidecar_noun(count: usize) -> &'static str {
+    if count == 1 { "sidecar" } else { "sidecars" }
+}
+
 fn summary_text(plan: &OperationPlan) -> String {
     let mut parts = Vec::new();
     if plan.copy_count() > 0 {
@@ -762,8 +767,9 @@ fn summary_text(plan: &OperationPlan) -> String {
     ));
     if plan.sidecar_count() > 0 {
         parts.push(format!(
-            "{} XMP sidecars to write ({} merged into an existing one)",
+            "{} XMP {} to write ({} merged into an existing one)",
             plan.sidecar_count(),
+            sidecar_noun(plan.sidecar_count()),
             plan.sidecar_merge_count()
         ));
     }
