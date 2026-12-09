@@ -363,6 +363,8 @@ impl SortieWindow {
     /// Decisions still waiting to be saved are written first, by the same background task,
     /// so the load cannot miss them. The sort the list shows is applied to the new rows.
     fn start_scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        // An open preview describes the old folder; drop it rather than leave it stale.
+        self.process = None;
         self.scan_generation += 1;
         let generation = self.scan_generation;
         let options = ScanOptions {

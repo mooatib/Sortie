@@ -483,6 +483,8 @@ impl Render for ProcessPanel {
             // Fills the window and sits on top of the other views.
             .absolute()
             .size_full()
+            // Swallows mouse events so the views underneath cannot be clicked through it.
+            .occlude()
             .flex()
             .flex_col()
             .gap_3()

@@ -241,7 +241,7 @@ fn plan_one(
         tags: &item.tags,
     });
     let dest_dir = base.join(rel);
-    if dest_dir.join(file_name) == item.path {
+    if is_same_file(&dest_dir.join(file_name), &item.path) {
         return Err(SkipReason::AlreadyAtDestination);
     }
     let missing = collide::missing_dirs(&dest_dir, claims)?;
@@ -257,6 +257,19 @@ fn plan_one(
         destination,
         collision_suffixed: suffixed,
     })
+}
+
+/// True if both paths name the same existing file. Equal paths match at once; otherwise the
+/// canonical (real-case, symlink-free) paths are compared, which also catches a different
+/// capitalisation on case-insensitive filesystems but not on case-sensitive ones.
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
