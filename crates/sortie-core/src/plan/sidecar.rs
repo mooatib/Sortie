@@ -51,13 +51,13 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
             kind: SidecarBase::Merge { previous_hash },
         });
     }
-    if source_sidecar != target {
-        if let Some(bytes) = read_existing(source_sidecar)? {
-            return Ok(Base {
-                existing: Some(bytes),
-                kind: SidecarBase::FromSource(source_sidecar.to_path_buf()),
-            });
-        }
+    if source_sidecar != target
+        && let Some(bytes) = read_existing(source_sidecar)?
+    {
+        return Ok(Base {
+            existing: Some(bytes),
+            kind: SidecarBase::FromSource(source_sidecar.to_path_buf()),
+        });
     }
     Ok(Base {
         existing: None,

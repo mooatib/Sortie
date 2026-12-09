@@ -102,6 +102,7 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 - Sidecar creation is a planned, previewed, journaled operation.
 - An existing sidecar is never overwritten: it is merged, and the previous version is backed up in the app data directory so undo can restore it.
 - Undo: remove created sidecars (to trash) or restore the backed-up previous version.
+- Decided: the sidecar is named `<base name>.xmp` (Lightroom convention, `IMG_0001.xmp`); when two kept files share a base name in one folder only the first gets a sidecar and the other is listed as skipped. `quick-xml` reads and rewrites the XMP so properties Sortie does not manage are preserved. Not yet verified against Lightroom, digiKam or darktable (spike 1b open item).
 
 ## Phase E — Polish
 
