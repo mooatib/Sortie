@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::decision::{Counters, Decision};
 use crate::file_entry::FileEntry;
+use crate::filter::Filter;
 use crate::sort::{SortKey, SortOrder, sort_by_entry};
 use crate::tags::{Common, Label, Rating, TagError, TagSet, normalize_tag, tag_key};
 
@@ -69,25 +70,6 @@ impl Row {
                 label: self.label,
                 tags: self.tags.clone(),
             },
-        }
-    }
-}
-
-/// Which rows the list shows (FLT-03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Filter {
-    /// Every file.
-    All,
-    /// Only files with this decision.
-    Only(Decision),
-}
-
-impl Filter {
-    /// True if a row with `decision` passes the filter.
-    pub fn matches(self, decision: Decision) -> bool {
-        match self {
-            Self::All => true,
-            Self::Only(wanted) => wanted == decision,
         }
     }
 }
@@ -292,6 +274,12 @@ impl Session {
             .collect()
     }
 
+    /// Every tag known to the session (for the filter's tag picker), most used first, then
+    /// alphabetical.
+    pub fn tags_in_use(&self) -> Vec<String> {
+        self.tag_suggestions("", usize::MAX)
+    }
+
     /// What the rows at `indices` have in common. Out-of-range indices are skipped.
     pub fn summarize(&self, indices: &[usize]) -> SelectionSummary {
         let mut summary = SelectionSummary {
@@ -371,11 +359,11 @@ impl Session {
     }
 
     /// Indices into `rows()` of the rows that pass `filter`, in order.
-    pub fn visible(&self, filter: Filter) -> Vec<usize> {
+    pub fn visible(&self, filter: &Filter) -> Vec<usize> {
         self.rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| filter.matches(row.decision))
+            .filter(|(_, row)| filter.matches(row))
             .map(|(ix, _)| ix)
             .collect()
     }
@@ -465,10 +453,46 @@ mod tests {
     #[test]
     fn filter_shows_only_matching_rows() {
         let s = session();
-        assert_eq!(s.visible(Filter::All), vec![0, 1, 2, 3]);
-        assert_eq!(s.visible(Filter::Only(Decision::Keep)), vec![0]);
-        assert_eq!(s.visible(Filter::Only(Decision::Reject)), vec![2]);
-        assert_eq!(s.visible(Filter::Only(Decision::Undecided)), vec![1, 3]);
+        assert_eq!(s.visible(&Filter::default()), vec![0, 1, 2, 3]);
+        let only = |d| Filter::new().with_decision(Some(d));
+        assert_eq!(s.visible(&only(Decision::Keep)), vec![0]);
+        assert_eq!(s.visible(&only(Decision::Reject)), vec![2]);
+        assert_eq!(s.visible(&only(Decision::Undecided)), vec![1, 3]);
+    }
+
+    #[test]
+    fn visible_with_combined_filters_and_empty_result() {
+        let mut s = session();
+        s.set_rating_many(&[0, 1, 3], Rating::new(4).expect("valid"));
+        s.set_label_many(&[1, 2], Label::Red);
+        s.add_tag_many(&[1, 3], "Trip").expect("valid");
+        let f = Filter::new()
+            .with_decision(Some(Decision::Undecided))
+            .with_min_rating(Rating::new(3).expect("valid"))
+            .with_tag(Some("trip".to_string()));
+        assert_eq!(s.visible(&f), vec![1, 3]);
+        let f = f.with_label(Some(Label::Red));
+        assert_eq!(s.visible(&f), vec![1]);
+        let f = f.with_decision(Some(Decision::Keep));
+        assert_eq!(s.visible(&f), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn visible_follows_state_changes() {
+        let mut s = session();
+        let f = Filter::new().with_label(Some(Label::Green));
+        assert!(s.visible(&f).is_empty());
+        s.set_label(2, Label::Green);
+        assert_eq!(s.visible(&f), vec![2]);
+        s.set_label(2, Label::None);
+        assert!(s.visible(&f).is_empty());
+    }
+
+    #[test]
+    fn tags_in_use_lists_every_known_tag() {
+        let mut s = session().with_known_tags(["zeta".to_string()]);
+        s.add_tag_many(&[0, 1], "Sky").expect("valid");
+        assert_eq!(s.tags_in_use(), vec!["Sky", "zeta"]);
     }
 
     #[test]
