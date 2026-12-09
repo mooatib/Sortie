@@ -59,4 +59,16 @@ pub enum PreviewError {
         /// The image that exceeds the limits.
         path: PathBuf,
     },
+    /// A RAW file is well-formed enough to open but holds no embedded JPEG that decodes.
+    #[error("{path} has no embedded preview")]
+    NoEmbeddedPreview {
+        /// The RAW file without a usable preview.
+        path: PathBuf,
+    },
+    /// A RAW file's container is damaged: wrong header, or offsets outside the file.
+    #[error("{path} is not a valid RAW container")]
+    MalformedContainer {
+        /// The file whose container could not be understood.
+        path: PathBuf,
+    },
 }

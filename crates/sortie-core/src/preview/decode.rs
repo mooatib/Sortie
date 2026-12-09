@@ -1,7 +1,9 @@
-//! Decodes JPEG and PNG files into RGBA pixels, with the EXIF orientation applied.
+//! Decodes JPEG, PNG and (through their embedded JPEG) DNG and RAF files to RGBA pixels.
 
+use std::io::Cursor;
 use std::path::Path;
 
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits};
 
 use crate::error::PreviewError;
@@ -23,21 +25,41 @@ pub struct Pixels {
     pub rgba: Vec<u8>,
 }
 
-/// Decodes a JPEG or PNG file. Other extensions give `PreviewError::Unsupported`.
+/// Decodes a JPEG, PNG, DNG or Fuji RAF file. Other extensions give
+/// `PreviewError::Unsupported`. RAW files are shown through their embedded JPEG.
 pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
-    if !is_supported(path) {
-        return Err(PreviewError::Unsupported {
+    match extension_lowercase(path).as_deref() {
+        Some("jpg" | "jpeg" | "png") => {
+            let bytes = std::fs::read(path).map_err(|source| PreviewError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            decode_bytes(path, &bytes, None)
+        }
+        Some("dng" | "raf") => super::raw::decode_raw(path),
+        _ => Err(PreviewError::Unsupported {
             path: path.to_path_buf(),
-        });
+        }),
     }
+}
 
+/// Decodes JPEG or PNG bytes (format guessed from the content) into RGBA pixels.
+///
+/// `path` is only used to label errors. The EXIF orientation inside the image is applied;
+/// when the image carries none, `fallback_orientation` (e.g. from a RAW container) is used.
+/// `data` is borrowed: the decoder reads from the slice and nothing is copied up front.
+pub(super) fn decode_bytes(
+    path: &Path,
+    data: &[u8],
+    fallback_orientation: Option<Orientation>,
+) -> Result<Pixels, PreviewError> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
 
-    let mut reader = ImageReader::open(path)
-        .and_then(ImageReader::with_guessed_format)
+    let mut reader = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
         .map_err(|source| PreviewError::Io {
             path: path.to_path_buf(),
             source,
@@ -48,9 +70,16 @@ pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
         .into_decoder()
         .map_err(|source| map_image_error(path, source))?;
     // The orientation must be read before the decoder is consumed by `from_decoder`.
-    let orientation = decoder
+    let mut orientation = decoder
         .orientation()
         .map_err(|source| map_image_error(path, source))?;
+    // The decoder cannot tell "no tag" from "tag says normal", so a normal result
+    // defers to the container's orientation.
+    if orientation == Orientation::NoTransforms
+        && let Some(fallback) = fallback_orientation
+    {
+        orientation = fallback;
+    }
     let mut image =
         DynamicImage::from_decoder(decoder).map_err(|source| map_image_error(path, source))?;
     image.apply_orientation(orientation);
@@ -63,12 +92,18 @@ pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
     })
 }
 
+fn extension_lowercase(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+}
+
 /// True for the extensions this decoder handles (case ignored).
 pub fn is_supported(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
-    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+    matches!(
+        extension_lowercase(path).as_deref(),
+        Some("jpg" | "jpeg" | "png" | "dng" | "raf")
+    )
 }
 
 /// Turns a decoder error into a `PreviewError`. A file with a supported extension that
