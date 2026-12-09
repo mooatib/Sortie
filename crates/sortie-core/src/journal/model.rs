@@ -53,6 +53,7 @@ text_enum!(JournalKind {
     Copy => "copy",
     Move => "move",
     Mkdir => "mkdir",
+    Sidecar => "sidecar",
 });
 
 impl From<OpKind> for JournalKind {

@@ -3,11 +3,13 @@ mod model;
 mod mv;
 mod recover;
 mod run;
+mod sidecar;
 #[cfg(test)]
 mod tests;
 mod trash;
 mod undo;
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -85,6 +87,17 @@ impl<'a> Journal<'a> {
                 ])?;
                 seq += 1;
             }
+            for sidecar in &plan.sidecars {
+                insert.execute(params![
+                    run_id,
+                    seq,
+                    JournalKind::Sidecar.as_str(),
+                    Option::<Vec<u8>>::None,
+                    encode_path(&sidecar.path),
+                    OpState::Planned.as_str(),
+                ])?;
+                seq += 1;
+            }
         }
         tx.commit()?;
         Ok(run_id)
@@ -103,6 +116,14 @@ impl<'a> Journal<'a> {
                 hash.as_slice(),
                 op_id
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_source(&self, op_id: i64, source: &Path) -> Result<(), JournalError> {
+        self.conn.execute(
+            "UPDATE journal_ops SET source = ?1 WHERE id = ?2",
+            params![encode_path(source), op_id],
         )?;
         Ok(())
     }

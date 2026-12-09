@@ -26,6 +26,7 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
             JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Move => recover_move(&journal, &op)?,
             JournalKind::Mkdir => recover_mkdir(&journal, &op)?,
+            JournalKind::Sidecar => recover_sidecar(&journal, &op)?,
         };
         if completed {
             report.completed += 1;
@@ -37,6 +38,11 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
         journal.finish_run(run_id, RunState::Cancelled)?;
     }
     Ok(report)
+}
+
+fn recover_sidecar(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {
+    journal.mark_failed(op.id, "interrupted: the sidecar was left as is")?;
+    Ok(false)
 }
 
 fn recover_mkdir(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {
