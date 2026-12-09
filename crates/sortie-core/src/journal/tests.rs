@@ -493,3 +493,46 @@ fn copy_file_refuses_to_replace_and_leaves_the_existing_file_alone() {
     ));
     assert_eq!(fs::read(&target).expect("read"), b"keep");
 }
+
+#[test]
+fn copy_preserves_the_source_modification_time() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open")
+        .set_modified(past)
+        .expect("set mtime");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let copied = fs::metadata(&target)
+        .expect("meta")
+        .modified()
+        .expect("mtime");
+    assert_eq!(copied, past);
+}
+
+#[test]
+fn a_source_less_op_is_reported_as_failed() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let plan = plan_of(vec![copy_op(&a, &setup.out("a.jpg"))], vec![]);
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    setup
+        .conn
+        .execute("UPDATE journal_ops SET source = NULL", [])
+        .expect("clear source");
+    let ops = journal.ops_of(run_id).expect("ops");
+    let mut report = RunReport {
+        run_id,
+        done: 0,
+        failed: Vec::new(),
+        cancelled: false,
+    };
+    run::copy_one(&journal, &ops[0], &mut report).expect("copy_one");
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].0, setup.out("a.jpg"));
+}

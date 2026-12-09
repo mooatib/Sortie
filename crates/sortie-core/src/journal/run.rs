@@ -117,15 +117,21 @@ fn make_dir(
     }
 }
 
-fn copy_one(
+pub(super) fn copy_one(
     journal: &Journal<'_>,
     op: &JournalOp,
     report: &mut RunReport,
 ) -> Result<(), JournalError> {
     let Some(source) = &op.source else {
-        return journal.mark_failed(op.id, "the operation has no source");
+        let message = "the operation has no source".to_string();
+        journal.mark_failed(op.id, &message)?;
+        report.failed.push((op.destination.clone(), message));
+        return Ok(());
     };
-    journal.mark_started(op.id)?;
+    if let Err(err) = journal.mark_started(op.id) {
+        report.failed.push((source.clone(), err.to_string()));
+        return Ok(());
+    }
     match copy_file(source, &op.destination) {
         Ok(outcome) => {
             journal.mark_done(op.id, outcome.size, &outcome.hash)?;

@@ -91,5 +91,11 @@ fn stream_and_verify(
     if written_size != size || written_hash != hash {
         return Err(CopyError::VerifyFailed);
     }
+    if let Ok(modified) = input.metadata().and_then(|meta| meta.modified()) {
+        let _ = File::options()
+            .write(true)
+            .open(destination)
+            .and_then(|file| file.set_modified(modified));
+    }
     Ok(CopyOutcome { size, hash })
 }
