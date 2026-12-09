@@ -463,7 +463,7 @@ impl SortieWindow {
                 let _ = this.update(cx, |this, cx| {
                     this.list
                         .update(cx, |list, _| list.restore_pending(changes));
-                    this.show_notice(format!("Could not save decisions: {message}"), cx);
+                    this.show_notice(format!("Could not save changes: {message}"), cx);
                 });
             }
         })

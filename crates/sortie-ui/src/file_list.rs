@@ -287,7 +287,9 @@ impl FileListView {
 
     /// Selects every visible file.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        let before = self.selected_path();
         self.selection.select_all(&self.visible);
+        self.notify_selection(before, cx);
         cx.notify();
     }
 

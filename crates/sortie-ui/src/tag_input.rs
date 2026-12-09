@@ -128,7 +128,9 @@ impl TagInput {
     }
 
     fn submit_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if text.trim().is_empty() {
+        // Keep the text (so it can be edited) when it is not a valid tag name; the window
+        // shows no notice for this case, the field simply stays as it is.
+        if sortie_core::tags::normalize_tag(&text).is_err() {
             return;
         }
         self.reset(window, cx);
@@ -496,6 +498,9 @@ impl EntityInputHandler for TagInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        // Single-line field: no line breaks, same as `replace_text_in_range`.
+        let new_text = new_text.replace(['\n', '\r'], " ");
+        let new_text = new_text.as_str();
 
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])

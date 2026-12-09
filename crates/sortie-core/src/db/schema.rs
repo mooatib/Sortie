@@ -49,10 +49,14 @@ const MIGRATIONS: [&str; 2] = [V1, V2];
 /// Brings the schema up to date. Runs each migration in its own transaction, so a failed one
 /// leaves the database at the previous version.
 pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let done = usize::try_from(version).unwrap_or(0);
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(done) {
-        let tx = conn.transaction()?;
+    for (index, sql) in MIGRATIONS.iter().enumerate() {
+        // IMMEDIATE takes the write lock first, then we read the version inside it, so two
+        // connections opening an old file at once cannot both run the same migration.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if usize::try_from(version).unwrap_or(0) > index {
+            continue;
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(
             None,
