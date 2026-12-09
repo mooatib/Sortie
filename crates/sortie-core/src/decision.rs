@@ -3,7 +3,7 @@
 /// A photographer's verdict on one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Decision {
-    /// No verdict yet. Not stored in the database: absence of a row means undecided.
+    /// No verdict yet. A file with no verdict, rating, label or tags has no database row.
     #[default]
     Undecided,
     /// Keep the file.
@@ -13,7 +13,7 @@ pub enum Decision {
 }
 
 impl Decision {
-    /// Integer used in the database. `Undecided` is 0 for completeness but is never stored.
+    /// Integer used in the database. `Undecided` is 0, stored when a file has a rating, label or tags but no verdict.
     pub fn to_db(self) -> i64 {
         match self {
             Self::Undecided => 0,
