@@ -30,6 +30,8 @@ const PRESETS: [(&str, &str); 5] = [
     ("No folders", ""),
 ];
 
+const BACKUPS_DIR: &str = "sidecar-backups";
+
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 const MAX_ERRORS_SHOWN: usize = 200;
@@ -56,6 +58,13 @@ enum RunMessage {
     Finished(Result<RunReport, String>),
 }
 
+fn backups_dir(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(BACKUPS_DIR)
+}
+
 fn run_copy(
     db_path: &Path,
     plan: &OperationPlan,
@@ -63,7 +72,10 @@ fn run_copy(
     sender: &Sender<RunMessage>,
 ) -> Result<RunReport, String> {
     let conn = db::open(db_path).map_err(|err| err.to_string())?;
-    execute(plan, &conn, &OsTrash, cancel, &mut |progress| {
+    let backups = backups_dir(db_path);
+    std::fs::create_dir_all(&backups)
+        .map_err(|err| format!("cannot create {}: {err}", backups.display()))?;
+    execute(plan, &conn, &OsTrash, &backups, cancel, &mut |progress| {
         let _ = sender.send(RunMessage::Progress(progress));
     })
     .map_err(|err| err.to_string())
@@ -199,7 +211,10 @@ impl ProcessPanel {
     }
 
     fn can_run(&self) -> bool {
-        let has_work = matches!(&self.plan, Some(Ok(plan)) if !plan.operations.is_empty());
+        let has_work = matches!(
+            &self.plan,
+            Some(Ok(plan)) if !plan.operations.is_empty() || !plan.sidecars.is_empty()
+        );
         has_work && self.db_path.is_some() && !self.plan_consumed && !self.busy()
     }
 
@@ -286,7 +301,8 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
-                let did_work = matches!(&result, Ok(report) if report.done > 0);
+                let did_work =
+                    matches!(&result, Ok(report) if report.done > 0 || report.sidecars > 0);
                 match result {
                     Ok(report) => self.run = RunStatus::Finished(report),
                     Err(message) => self.run = RunStatus::Failed(message),
@@ -354,6 +370,14 @@ impl ProcessPanel {
             return;
         }
         self.settings.move_rejected = !self.settings.move_rejected;
+        self.replan(cx);
+    }
+
+    fn toggle_write_sidecars(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.settings.write_sidecars = !self.settings.write_sidecars;
         self.replan(cx);
     }
 
@@ -487,10 +511,12 @@ impl ProcessPanel {
             }
             RunStatus::Finished(report) => {
                 let head = format!(
-                    "{} {} {}, {} failed{}",
+                    "{} {} {}, {} {} written, {} failed{}",
                     report.done,
                     plural(report.done),
                     self.settings.strategy.past(),
+                    report.sidecars,
+                    sidecar_noun(report.sidecars),
                     report.failed.len(),
                     if report.cancelled { ", cancelled" } else { "" }
                 );
@@ -569,6 +595,21 @@ impl ProcessPanel {
                     })),
             );
 
+        let write_sidecars = self.settings.write_sidecars;
+        let sidecars_row = div()
+            .flex()
+            .flex_row()
+            .gap_2()
+            .items_center()
+            .child(div().w(px(80.)).child("Tags"))
+            .child(
+                button("toggle-write-sidecars", "Write tags as XMP sidecars")
+                    .when(write_sidecars, |b| b.bg(rgb(0x2d4f7c)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_write_sidecars(cx);
+                    })),
+            );
+
         let target_text = match (self.settings.strategy, &self.settings.target) {
             (Strategy::OrganizeInPlace, _) => {
                 format!("inside {}", self.root.display())
@@ -636,6 +677,7 @@ impl ProcessPanel {
             .child(target_row)
             .child(pattern_row)
             .child(rejected_row)
+            .child(sidecars_row)
             .child(
                 div()
                     .pl(px(88.))
@@ -703,6 +745,10 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "file" } else { "files" }
 }
 
+fn sidecar_noun(count: usize) -> &'static str {
+    if count == 1 { "sidecar" } else { "sidecars" }
+}
+
 fn summary_text(plan: &OperationPlan) -> String {
     let mut parts = Vec::new();
     if plan.copy_count() > 0 {
@@ -719,6 +765,14 @@ fn summary_text(plan: &OperationPlan) -> String {
         "{} renamed to avoid a clash",
         plan.collision_count()
     ));
+    if plan.sidecar_count() > 0 {
+        parts.push(format!(
+            "{} XMP {} to write ({} merged into an existing one)",
+            plan.sidecar_count(),
+            sidecar_noun(plan.sidecar_count()),
+            plan.sidecar_merge_count()
+        ));
+    }
     parts.push(format!("{} skipped", plan.skipped.len()));
     parts.join(", ")
 }

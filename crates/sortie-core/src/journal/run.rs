@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -8,6 +9,7 @@ use rusqlite::Connection;
 
 use super::copy::copy_file;
 use super::mv::move_file;
+use super::sidecar::{skip_sidecar, write_sidecar};
 use super::{Journal, JournalError, JournalKind, JournalOp, RunState, Trash};
 use crate::plan::OperationPlan;
 
@@ -39,6 +41,7 @@ pub struct Progress {
 pub struct RunReport {
     pub run_id: i64,
     pub done: usize,
+    pub sidecars: usize,
     pub failed: Vec<(PathBuf, String)>,
     pub cancelled: bool,
 }
@@ -53,6 +56,7 @@ pub fn execute(
     plan: &OperationPlan,
     conn: &Connection,
     trash: &dyn Trash,
+    backups: &Path,
     cancel: &CancelFlag,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<RunReport, RunError> {
@@ -61,15 +65,23 @@ pub fn execute(
     let ops = journal.ops_of(run_id)?;
     let total = ops
         .iter()
-        .filter(|op| op.kind != JournalKind::Mkdir)
+        .filter(|op| matches!(op.kind, JournalKind::Copy | JournalKind::Move))
         .count();
     let mut report = RunReport {
         run_id,
         done: 0,
+        sidecars: 0,
         failed: Vec::new(),
         cancelled: false,
     };
     let mut finished = 0;
+    let mut processed: HashSet<PathBuf> = HashSet::new();
+    let mut planned_sidecars = plan.sidecars.iter();
+    let planned_destinations: HashSet<&Path> = plan
+        .operations
+        .iter()
+        .map(|op| op.destination.as_path())
+        .collect();
     for op in &ops {
         if cancel.is_cancelled() {
             report.cancelled = true;
@@ -83,8 +95,22 @@ pub fn execute(
                     total,
                     current: op.source.clone().unwrap_or_default(),
                 });
+                let before = report.done;
                 transfer_one(&journal, trash, op, &mut report)?;
+                if report.done > before {
+                    processed.insert(op.destination.clone());
+                }
                 finished += 1;
+            }
+            JournalKind::Sidecar => {
+                let Some(planned) = planned_sidecars.next() else {
+                    continue;
+                };
+                if media_ready(&planned_destinations, &processed, &planned.media) {
+                    write_sidecar(&journal, op, planned, backups, trash, &mut report)?;
+                } else {
+                    skip_sidecar(&journal, op)?;
+                }
             }
         }
     }
@@ -95,6 +121,17 @@ pub fn execute(
     };
     journal.finish_run(run_id, state)?;
     Ok(report)
+}
+
+fn media_ready(
+    planned_destinations: &HashSet<&Path>,
+    processed: &HashSet<PathBuf>,
+    media: &Path,
+) -> bool {
+    if processed.contains(media) {
+        return true;
+    }
+    !planned_destinations.contains(media) && fs::symlink_metadata(media).is_ok()
 }
 
 fn make_dir(

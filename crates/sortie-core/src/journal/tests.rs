@@ -63,11 +63,16 @@ impl Setup {
         self.dir.path().join("out").join(relative)
     }
 
+    fn backups(&self) -> PathBuf {
+        self.dir.path().join("backups")
+    }
+
     fn run(&self, plan: &OperationPlan) -> RunReport {
         execute(
             plan,
             &self.conn,
             &self.trash,
+            &self.backups(),
             &CancelFlag::new(),
             &mut |_| {},
         )
@@ -87,6 +92,7 @@ fn copy_op(source: &Path, destination: &Path) -> PlannedOp {
 fn plan_of(ops: Vec<PlannedOp>, dirs: Vec<PathBuf>) -> OperationPlan {
     OperationPlan {
         operations: ops,
+        sidecars: Vec::new(),
         skipped: Vec::new(),
         dirs_to_create: dirs,
     }
@@ -110,6 +116,7 @@ fn copy_happy_path_creates_folders_and_records_everything() {
         &plan,
         &setup.conn,
         &setup.trash,
+        &setup.backups(),
         &CancelFlag::new(),
         &mut |p| seen.push(p),
     )
@@ -165,11 +172,18 @@ fn cancel_mid_run_keeps_copies_and_undo_removes_them() {
     let plan = plan_of(ops, vec![]);
     let cancel = CancelFlag::new();
     let flag = cancel.clone();
-    let report = execute(&plan, &setup.conn, &setup.trash, &cancel, &mut |p| {
-        if p.finished == 2 {
-            flag.cancel();
-        }
-    })
+    let report = execute(
+        &plan,
+        &setup.conn,
+        &setup.trash,
+        &setup.backups(),
+        &cancel,
+        &mut |p| {
+            if p.finished == 2 {
+                flag.cancel();
+            }
+        },
+    )
     .expect("execute");
     assert!(report.cancelled);
     assert_eq!(report.done, 3);
@@ -774,6 +788,7 @@ fn a_source_less_op_is_reported_as_failed() {
     let mut report = RunReport {
         run_id,
         done: 0,
+        sidecars: 0,
         failed: Vec::new(),
         cancelled: false,
     };
@@ -802,6 +817,8 @@ fn reject_plan(setup: &Setup, names: &[&str]) -> (Vec<PathBuf>, OperationPlan) {
             path: src.join(name),
             date: None,
             tags: crate::tags::TagSet::default(),
+            rating: crate::tags::Rating::default(),
+            label: crate::tags::Label::None,
         })
         .collect();
     let settings = crate::plan::OutputSettings {
@@ -861,4 +878,359 @@ fn a_reject_that_vanishes_after_planning_is_a_per_file_error() {
             .join("b.jpg")
             .exists()
     );
+}
+
+fn new_sidecar(media: &Path, content: &[u8]) -> crate::plan::PlannedSidecar {
+    crate::plan::PlannedSidecar {
+        media: media.to_path_buf(),
+        path: media.with_extension("xmp"),
+        content: content.to_vec(),
+        base: crate::plan::SidecarBase::New,
+    }
+}
+
+fn merge_sidecar(media: &Path, previous: &[u8], content: &[u8]) -> crate::plan::PlannedSidecar {
+    crate::plan::PlannedSidecar {
+        base: crate::plan::SidecarBase::Merge {
+            previous_hash: *blake3::hash(previous).as_bytes(),
+        },
+        ..new_sidecar(media, content)
+    }
+}
+
+fn plan_with_sidecars(
+    ops: Vec<PlannedOp>,
+    sidecars: Vec<crate::plan::PlannedSidecar>,
+) -> OperationPlan {
+    OperationPlan {
+        operations: ops,
+        sidecars,
+        skipped: Vec::new(),
+        dirs_to_create: Vec::new(),
+    }
+}
+
+fn sidecar_ops(setup: &Setup, run_id: i64) -> Vec<JournalOp> {
+    Journal::new(&setup.conn)
+        .ops_of(run_id)
+        .expect("ops")
+        .into_iter()
+        .filter(|op| op.kind == JournalKind::Sidecar)
+        .collect()
+}
+
+fn leftover_temp_files(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .count()
+}
+
+#[test]
+fn a_sidecar_is_written_after_its_media_and_journaled() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    let plan = plan_with_sidecars(
+        vec![copy_op(&a, &media)],
+        vec![new_sidecar(&media, b"<xmp/>")],
+    );
+    let report = setup.run(&plan);
+    assert_eq!((report.done, report.sidecars), (1, 1));
+    assert!(report.failed.is_empty());
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("sidecar"), b"<xmp/>");
+    assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
+    let ops = sidecar_ops(&setup, report.run_id);
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].state, OpState::Done);
+    assert_eq!(ops[0].destination, setup.out("a.xmp"));
+    assert_eq!(ops[0].source, None);
+    assert_eq!(ops[0].size, Some(6));
+    assert_eq!(ops[0].hash, Some(*blake3::hash(b"<xmp/>").as_bytes()));
+}
+
+#[test]
+fn undo_trashes_a_created_sidecar_and_its_media() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    let plan = plan_with_sidecars(
+        vec![copy_op(&a, &media)],
+        vec![new_sidecar(&media, b"<xmp/>")],
+    );
+    let report = setup.run(&plan);
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 2);
+    assert!(undo.problems.is_empty());
+    assert!(!setup.out("a.xmp").exists());
+    assert!(!media.exists());
+    assert!(setup.trash.trashed.borrow().contains(&setup.out("a.xmp")));
+    assert_eq!(sidecar_ops(&setup, report.run_id)[0].state, OpState::Undone);
+}
+
+#[test]
+fn a_move_with_a_sidecar_undoes_back_to_the_original_state() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    let mut op = copy_op(&a, &media);
+    op.kind = OpKind::Move;
+    let plan = plan_with_sidecars(vec![op], vec![new_sidecar(&media, b"<xmp/>")]);
+    let report = setup.run(&plan);
+    assert!(!a.exists());
+    undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(fs::read(&a).expect("restored"), b"alpha");
+    assert!(!setup.out("a.xmp").exists());
+}
+
+#[test]
+fn a_sidecar_from_the_source_leaves_the_source_sidecar_alone() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let old = setup.source("a.xmp", b"<old/>");
+    let media = setup.out("a.jpg");
+    let mut sidecar = new_sidecar(&media, b"<merged/>");
+    sidecar.base = crate::plan::SidecarBase::FromSource {
+        path: old.clone(),
+        hash: *blake3::hash(b"<old/>").as_bytes(),
+    };
+    let plan = plan_with_sidecars(vec![copy_op(&a, &media)], vec![sidecar]);
+    let report = setup.run(&plan);
+    assert_eq!(report.sidecars, 1);
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("new"), b"<merged/>");
+    assert_eq!(fs::read(&old).expect("old"), b"<old/>");
+}
+
+#[test]
+fn merging_backs_up_the_previous_sidecar_and_undo_restores_it() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<old/>").expect("old sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.sidecars, 1);
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("merged"), b"<merged/>");
+    let ops = sidecar_ops(&setup, report.run_id);
+    let backup = ops[0].source.clone().expect("backup recorded");
+    assert!(backup.starts_with(setup.backups()));
+    assert_eq!(fs::read(&backup).expect("backup"), b"<old/>");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("restored"), b"<old/>");
+    assert!(!backup.exists());
+    assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
+}
+
+#[test]
+fn undo_refuses_a_sidecar_modified_since_it_was_written() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    let plan = plan_with_sidecars(
+        vec![copy_op(&a, &media)],
+        vec![new_sidecar(&media, b"<xmp/>")],
+    );
+    let report = setup.run(&plan);
+    fs::write(setup.out("a.xmp"), b"edited by hand").expect("edit");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.problems.len(), 1);
+    assert_eq!(undo.problems[0].1, "modified since written");
+    assert_eq!(
+        fs::read(setup.out("a.xmp")).expect("kept"),
+        b"edited by hand"
+    );
+    assert_eq!(
+        sidecar_ops(&setup, report.run_id)[0].state,
+        OpState::UndoFailed
+    );
+}
+
+#[test]
+fn undo_of_a_merge_refuses_when_the_merged_sidecar_was_modified() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<old/>").expect("old sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let report = setup.run(&plan);
+    fs::write(setup.out("a.xmp"), b"edited").expect("edit");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.problems.len(), 1);
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("kept"), b"edited");
+    let backup = sidecar_ops(&setup, report.run_id)[0]
+        .source
+        .clone()
+        .expect("backup");
+    assert!(backup.exists());
+}
+
+#[test]
+fn a_merge_is_refused_when_the_sidecar_changed_since_planning() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<changed/>").expect("changed sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.sidecars, 0);
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0].1.contains("changed since"));
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("kept"), b"<changed/>");
+    assert!(!setup.backups().exists() || fs::read_dir(setup.backups()).expect("dir").count() == 0);
+    assert_eq!(sidecar_ops(&setup, report.run_id)[0].state, OpState::Failed);
+}
+
+#[test]
+fn a_failed_media_op_skips_its_sidecar() {
+    let setup = Setup::new();
+    let missing = setup.dir.path().join("src").join("gone.jpg");
+    let media = setup.out("gone.jpg");
+    let plan = plan_with_sidecars(
+        vec![copy_op(&missing, &media)],
+        vec![new_sidecar(&media, b"<xmp/>")],
+    );
+    let report = setup.run(&plan);
+    assert_eq!((report.done, report.sidecars), (0, 0));
+    assert!(!setup.out("gone.xmp").exists());
+    let ops = sidecar_ops(&setup, report.run_id);
+    assert_eq!(ops[0].state, OpState::Skipped);
+    assert_eq!(ops[0].error.as_deref(), Some("its file was not processed"));
+}
+
+#[test]
+fn a_sidecar_never_overwrites_a_file_that_appeared_after_planning() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    fs::write(setup.out("a.xmp"), b"someone else's").expect("appeared");
+    let plan = plan_with_sidecars(
+        vec![copy_op(&a, &media)],
+        vec![new_sidecar(&media, b"<xmp/>")],
+    );
+    let report = setup.run(&plan);
+    assert_eq!(report.sidecars, 0);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(
+        fs::read(setup.out("a.xmp")).expect("kept"),
+        b"someone else's"
+    );
+    assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
+    assert_eq!(sidecar_ops(&setup, report.run_id)[0].state, OpState::Failed);
+}
+
+#[test]
+fn recovery_fails_a_started_sidecar_and_deletes_nothing() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let media = setup.out("a.jpg");
+    fs::copy(&a, &media).expect("media");
+    fs::write(setup.out("a.xmp"), b"half-written?").expect("sidecar");
+    let plan = plan_with_sidecars(Vec::new(), vec![new_sidecar(&media, b"<xmp/>")]);
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    let op = sidecar_ops(&setup, run_id).remove(0);
+    journal.mark_started(op.id).expect("started");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!((report.completed, report.failed), (0, 1));
+    let after = sidecar_ops(&setup, run_id).remove(0);
+    assert_eq!(after.state, OpState::Failed);
+    assert_eq!(
+        after.error.as_deref(),
+        Some("interrupted: the sidecar was left as is")
+    );
+    assert_eq!(
+        fs::read(setup.out("a.xmp")).expect("kept"),
+        b"half-written?"
+    );
+    assert!(media.exists());
+}
+
+#[test]
+fn a_sidecar_for_a_file_already_in_place_needs_no_media_op() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    let plan = plan_with_sidecars(Vec::new(), vec![new_sidecar(&media, b"<xmp/>")]);
+    let report = setup.run(&plan);
+    assert_eq!(report.sidecars, 1);
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("sidecar"), b"<xmp/>");
+}
+
+#[test]
+fn recovery_completes_a_started_sidecar_whose_content_was_written_and_undo_restores_the_backup() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<old/>").expect("old sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    let op = sidecar_ops(&setup, run_id).remove(0);
+    journal.mark_started(op.id).expect("started");
+    fs::create_dir_all(setup.backups()).expect("backups");
+    let backup = setup.backups().join("1-a.xmp");
+    fs::write(&backup, b"<old/>").expect("backup");
+    journal.set_source(op.id, &backup).expect("source");
+    fs::write(setup.out("a.xmp"), b"<merged/>").expect("replaced");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!((report.completed, report.failed), (1, 0));
+    assert_eq!(sidecar_ops(&setup, run_id)[0].state, OpState::Done);
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("restored"), b"<old/>");
+}
+
+#[test]
+fn recovery_removes_only_its_own_temp_file() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    let plan = plan_with_sidecars(Vec::new(), vec![new_sidecar(&media, b"<xmp/>")]);
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    let op = sidecar_ops(&setup, run_id).remove(0);
+    journal.mark_started(op.id).expect("started");
+    let own = sidecar::temp_path_for(&setup.out("a.xmp"), op.id);
+    let other = setup.out(".a.xmp.sortie-99999.tmp");
+    let users = setup.out("notes.tmp");
+    for path in [&own, &other, &users] {
+        fs::write(path, b"x").expect("temp");
+    }
+    recover_interrupted(&setup.conn).expect("recover");
+    assert!(!own.exists());
+    assert!(other.exists());
+    assert!(users.exists());
+}
+
+#[test]
+fn a_source_sidecar_that_changed_since_planning_is_refused() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let old = setup.source("a.xmp", b"<changed/>");
+    let media = setup.out("a.jpg");
+    let mut sidecar = new_sidecar(&media, b"<merged/>");
+    sidecar.base = crate::plan::SidecarBase::FromSource {
+        path: old,
+        hash: *blake3::hash(b"<old/>").as_bytes(),
+    };
+    let plan = plan_with_sidecars(vec![copy_op(&a, &media)], vec![sidecar]);
+    let report = setup.run(&plan);
+    assert_eq!((report.done, report.sidecars), (1, 0));
+    assert_eq!(report.failed.len(), 1);
+    assert!(!setup.out("a.xmp").exists());
+    assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
 }

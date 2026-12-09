@@ -4,6 +4,7 @@ use std::io;
 use rusqlite::Connection;
 
 use super::copy::hash_file;
+use super::sidecar::temp_path_for;
 use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,6 +27,7 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
             JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Move => recover_move(&journal, &op)?,
             JournalKind::Mkdir => recover_mkdir(&journal, &op)?,
+            JournalKind::Sidecar => recover_sidecar(&journal, &op)?,
         };
         if completed {
             report.completed += 1;
@@ -37,6 +39,33 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
         journal.finish_run(run_id, RunState::Cancelled)?;
     }
     Ok(report)
+}
+
+fn recover_sidecar(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {
+    remove_own_temp(op);
+    let written = match (hash_file(&op.destination), op.size, op.hash) {
+        (Ok((size, hash)), Some(planned_size), Some(planned_hash)) => {
+            (size == planned_size && hash == planned_hash).then_some((size, hash))
+        }
+        _ => None,
+    };
+    match written {
+        Some((size, hash)) => {
+            journal.mark_done(op.id, size, &hash)?;
+            Ok(true)
+        }
+        None => {
+            journal.mark_failed(op.id, "interrupted: the sidecar was left as is")?;
+            Ok(false)
+        }
+    }
+}
+
+fn remove_own_temp(op: &JournalOp) {
+    let temp = temp_path_for(&op.destination, op.id);
+    if fs::symlink_metadata(&temp).is_ok_and(|meta| meta.is_file()) {
+        let _ = fs::remove_file(&temp);
+    }
 }
 
 fn recover_mkdir(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalError> {

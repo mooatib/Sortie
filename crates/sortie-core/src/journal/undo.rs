@@ -47,6 +47,7 @@ pub fn undo_run(
             JournalKind::Copy => undo_copy(op, trash),
             JournalKind::Move => undo_move(op, trash),
             JournalKind::Mkdir => undo_mkdir(&op.destination),
+            JournalKind::Sidecar => undo_sidecar(op, trash),
         };
         match outcome {
             Ok(()) => {
@@ -96,6 +97,33 @@ fn undo_move(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
         return Err("the original location is occupied".to_string());
     }
     move_file(&op.destination, original, trash)
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+fn undo_sidecar(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
+    match fs::symlink_metadata(&op.destination) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return restore_backup(op, trash),
+        Err(err) => return Err(format!("cannot inspect the sidecar: {err}")),
+    }
+    if !matches_journal(&op.destination, op) {
+        return Err("modified since written".to_string());
+    }
+    trash
+        .trash(&op.destination)
+        .map_err(|err| err.to_string())?;
+    restore_backup(op, trash)
+}
+
+fn restore_backup(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
+    let Some(backup) = &op.source else {
+        return Ok(());
+    };
+    if fs::symlink_metadata(backup).is_err() {
+        return Err("the backup of the previous sidecar is gone".to_string());
+    }
+    move_file(backup, &op.destination, trash)
         .map(|_| ())
         .map_err(|err| err.to_string())
 }

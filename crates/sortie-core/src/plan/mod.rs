@@ -2,13 +2,15 @@ pub mod date;
 pub mod pattern;
 
 mod collide;
+mod sidecar;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::decision::Decision;
+use crate::hash::QuickHash;
 use crate::session::Row;
-use crate::tags::TagSet;
+use crate::tags::{Label, Rating, TagSet};
 
 pub use date::CivilDate;
 pub use pattern::{FolderPattern, PatternError, PatternInput};
@@ -27,6 +29,7 @@ pub struct OutputSettings {
     pub target: Option<PathBuf>,
     pub pattern: FolderPattern,
     pub move_rejected: bool,
+    pub write_sidecars: bool,
 }
 
 impl Default for OutputSettings {
@@ -36,6 +39,7 @@ impl Default for OutputSettings {
             target: None,
             pattern: FolderPattern::default(),
             move_rejected: true,
+            write_sidecars: true,
         }
     }
 }
@@ -47,6 +51,8 @@ pub struct PlanItem {
     pub path: PathBuf,
     pub date: Option<CivilDate>,
     pub tags: TagSet,
+    pub rating: Rating,
+    pub label: Label,
 }
 
 impl PlanItem {
@@ -55,6 +61,8 @@ impl PlanItem {
             path: row.entry.path.clone(),
             date,
             tags: row.tags.clone(),
+            rating: row.rating,
+            label: row.label,
         }
     }
 }
@@ -117,6 +125,10 @@ pub enum SkipReason {
     ParentIsFile,
     #[error("the path has no file name")]
     NoFileName,
+    #[error("the sidecar was not written: {0}")]
+    SidecarUnreadable(String),
+    #[error("the sidecar is shared with another file of the same name")]
+    SidecarShared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,9 +143,25 @@ pub enum PlanError {
     NoTarget,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidecarBase {
+    New,
+    FromSource { path: PathBuf, hash: QuickHash },
+    Merge { previous_hash: QuickHash },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSidecar {
+    pub media: PathBuf,
+    pub path: PathBuf,
+    pub content: Vec<u8>,
+    pub base: SidecarBase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OperationPlan {
     pub operations: Vec<PlannedOp>,
+    pub sidecars: Vec<PlannedSidecar>,
     pub skipped: Vec<Skipped>,
     pub dirs_to_create: Vec<PathBuf>,
 }
@@ -151,6 +179,17 @@ impl OperationPlan {
         self.operations
             .iter()
             .filter(|op| op.collision_suffixed)
+            .count()
+    }
+
+    pub fn sidecar_count(&self) -> usize {
+        self.sidecars.len()
+    }
+
+    pub fn sidecar_merge_count(&self) -> usize {
+        self.sidecars
+            .iter()
+            .filter(|sidecar| matches!(sidecar.base, SidecarBase::Merge { .. }))
             .count()
     }
 
@@ -180,17 +219,21 @@ pub fn build_plan(
     };
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();
+    let mut sidecar_claims = sidecar::SidecarClaims::default();
     for item in items {
         let rel = settings.pattern.render(&PatternInput {
             date: item.date,
             tags: &item.tags,
         });
-        plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
+        let media = plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
+        if let (true, Some(media)) = (settings.write_sidecars, media) {
+            sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media);
+        }
     }
     if settings.move_rejected {
         let rejected_dir = root.join(REJECTED_DIR);
         for item in rejects {
-            plan_into(
+            let _ = plan_into(
                 &mut plan,
                 &mut claims,
                 item,
@@ -208,13 +251,27 @@ fn plan_into(
     item: &PlanItem,
     dest_dir: PathBuf,
     kind: OpKind,
-) {
+) -> Option<PathBuf> {
     match plan_one(item, &dest_dir, kind, claims, &mut plan.dirs_to_create) {
-        Ok(op) => plan.operations.push(op),
-        Err(reason) => plan.skipped.push(Skipped {
-            source: item.path.clone(),
-            reason,
-        }),
+        Ok(op) => {
+            let media = op.destination.clone();
+            plan.operations.push(op);
+            Some(media)
+        }
+        Err(SkipReason::AlreadyAtDestination) => {
+            plan.skipped.push(Skipped {
+                source: item.path.clone(),
+                reason: SkipReason::AlreadyAtDestination,
+            });
+            Some(item.path.clone())
+        }
+        Err(reason) => {
+            plan.skipped.push(Skipped {
+                source: item.path.clone(),
+                reason,
+            });
+            None
+        }
     }
 }
 

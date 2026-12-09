@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::file_entry::{FileEntry, FileKind};
 use crate::session::FileState;
+use crate::tags::{Label, Rating};
 
 fn write(path: &Path) {
     if let Some(parent) = path.parent() {
@@ -19,7 +20,20 @@ fn item(path: &Path, date: Option<CivilDate>, tags: &[&str]) -> PlanItem {
         path: path.to_path_buf(),
         date,
         tags: TagSet::from_names(tags.iter().map(|t| t.to_string())),
+        rating: Rating::default(),
+        label: Label::None,
     }
+}
+
+fn rated(mut item: PlanItem, stars: u8, label: Label) -> PlanItem {
+    item.rating = Rating::new(stars).unwrap();
+    item.label = label;
+    item
+}
+
+fn with_sidecars(mut settings: OutputSettings) -> OutputSettings {
+    settings.write_sidecars = true;
+    settings
 }
 
 fn day() -> Option<CivilDate> {
@@ -32,6 +46,7 @@ fn settings(strategy: Strategy, target: Option<&Path>, pattern: &str) -> OutputS
         target: target.map(Path::to_path_buf),
         pattern: FolderPattern::parse(pattern).unwrap(),
         move_rejected: true,
+        write_sidecars: false,
     }
 }
 
@@ -743,4 +758,250 @@ fn a_reject_with_a_non_utf8_name_is_planned() {
         plan.operations[0].destination,
         src.join("_rejected").join(odd.file_name().unwrap())
     );
+}
+
+fn hash_of(bytes: &[u8]) -> crate::hash::QuickHash {
+    *blake3::hash(bytes).as_bytes()
+}
+
+#[test]
+fn write_sidecars_is_on_by_default() {
+    assert!(OutputSettings::default().write_sidecars);
+}
+
+#[test]
+fn copy_plans_a_new_sidecar_next_to_the_destination() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [rated(
+        item(&src.join("a.jpg"), day(), &["Sky"]),
+        4,
+        Label::Red,
+    )];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), "{year}"));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.sidecars.len(), 1);
+    let sidecar = &plan.sidecars[0];
+    assert_eq!(sidecar.media, dst.join("2024").join("a.jpg"));
+    assert_eq!(sidecar.path, dst.join("2024").join("a.xmp"));
+    assert_eq!(sidecar.base, SidecarBase::New);
+    let text = String::from_utf8(sidecar.content.clone()).unwrap();
+    assert!(text.contains("<xmp:Rating>4</xmp:Rating>"));
+    assert!(text.contains("<xmp:Label>Red</xmp:Label>"));
+    assert!(text.contains("<rdf:li>Sky</rdf:li>"));
+    assert_eq!((plan.sidecar_count(), plan.sidecar_merge_count()), (1, 0));
+    assert!(!sidecar.path.exists());
+}
+
+#[test]
+fn move_and_organize_in_place_plan_sidecars() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let moved = build_plan(
+        &items,
+        &[],
+        &src,
+        &with_sidecars(settings(Strategy::Move, Some(&dst), "")),
+    )
+    .unwrap();
+    assert_eq!(moved.sidecars[0].path, dst.join("a.xmp"));
+    let in_place = build_plan(
+        &items,
+        &[],
+        &src,
+        &with_sidecars(settings(Strategy::OrganizeInPlace, None, "{year}")),
+    )
+    .unwrap();
+    assert_eq!(in_place.sidecars[0].path, src.join("2024").join("a.xmp"));
+}
+
+#[test]
+fn nothing_to_write_means_no_sidecar() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.sidecars.is_empty());
+}
+
+#[test]
+fn toggle_off_plans_no_sidecars() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let items = [rated(
+        item(&src.join("a.jpg"), day(), &["x"]),
+        3,
+        Label::Blue,
+    )];
+    let s = settings(Strategy::Copy, Some(&dst), "");
+    assert!(!s.write_sidecars);
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.sidecars.is_empty());
+}
+
+#[test]
+fn already_at_destination_still_gets_a_sidecar() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 5, Label::None)];
+    let s = with_sidecars(settings(Strategy::OrganizeInPlace, None, ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.operations.is_empty());
+    assert_eq!(plan.skipped[0].reason, SkipReason::AlreadyAtDestination);
+    assert_eq!(plan.sidecars.len(), 1);
+    assert_eq!(plan.sidecars[0].media, src.join("a.jpg"));
+    assert_eq!(plan.sidecars[0].path, src.join("a.xmp"));
+}
+
+#[test]
+fn other_skips_get_no_sidecar() {
+    let (_t, src, dst) = setup(&[]);
+    let items = [rated(
+        item(&src.join("gone.jpg"), day(), &[]),
+        5,
+        Label::None,
+    )];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.skipped[0].reason, SkipReason::SourceVanished);
+    assert!(plan.sidecars.is_empty());
+}
+
+#[test]
+fn collision_suffixed_destination_names_the_sidecar_after_it() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    write(&dst.join("a.jpg"));
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 1, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.operations[0].collision_suffixed);
+    assert_eq!(plan.sidecars[0].path, dst.join("a (2).xmp"));
+}
+
+#[test]
+fn shared_base_name_gives_one_sidecar_and_one_skip() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
+    let items = [
+        rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
+        rated(item(&src.join("a.cr2"), day(), &[]), 3, Label::None),
+    ];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 2);
+    assert_eq!(plan.sidecars.len(), 1);
+    assert_eq!(plan.sidecars[0].media, dst.join("a.jpg"));
+    assert_eq!(plan.skipped.len(), 1);
+    assert_eq!(plan.skipped[0].source, src.join("a.cr2"));
+    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarShared);
+}
+
+#[test]
+fn existing_sidecar_at_the_destination_is_merged_with_its_hash() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let existing = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:crs=\"urn:c\" crs:Keep=\"1\"/></rdf:RDF></x:xmpmeta>";
+    fs::write(dst.join("a.xmp"), existing).unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(
+        plan.sidecars[0].base,
+        SidecarBase::Merge {
+            previous_hash: hash_of(existing)
+        }
+    );
+    let text = String::from_utf8(plan.sidecars[0].content.clone()).unwrap();
+    assert!(text.contains("crs:Keep=\"1\""));
+    assert!(text.contains("<xmp:Rating>2</xmp:Rating>"));
+    assert_eq!(plan.sidecar_merge_count(), 1);
+    assert_eq!(fs::read(dst.join("a.xmp")).unwrap(), existing);
+}
+
+#[test]
+fn sidecar_next_to_the_source_is_merged_but_left_alone() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let existing = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Label=\"Blue\"/></rdf:RDF></x:xmpmeta>";
+    fs::write(src.join("a.xmp"), existing).unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(
+        plan.sidecars[0].base,
+        SidecarBase::FromSource {
+            path: src.join("a.xmp"),
+            hash: hash_of(existing)
+        }
+    );
+    let text = String::from_utf8(plan.sidecars[0].content.clone()).unwrap();
+    assert!(text.contains("<xmp:Label>Blue</xmp:Label>"));
+    assert_eq!(fs::read(src.join("a.xmp")).unwrap(), existing);
+    assert!(!dst.join("a.xmp").exists());
+}
+
+#[test]
+fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    fs::write(dst.join("a.xmp"), b"<broken").unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(plan.skipped.len(), 1);
+    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
+    assert!(matches!(
+        plan.skipped[0].reason,
+        SkipReason::SidecarUnreadable(_)
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_sidecar_is_not_touched() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    fs::write(dst.join("real.xmp"), b"<x/>").unwrap();
+    std::os::unix::fs::symlink(dst.join("real.xmp"), dst.join("a.xmp")).unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.sidecars.is_empty());
+    assert!(matches!(
+        plan.skipped[0].reason,
+        SkipReason::SidecarUnreadable(_)
+    ));
+}
+
+#[test]
+fn rejects_get_no_sidecar() {
+    let (_t, src, _dst) = setup(&["bad.jpg"]);
+    let rejects = [rated(
+        item(&src.join("bad.jpg"), day(), &["x"]),
+        1,
+        Label::Red,
+    )];
+    let s = with_sidecars(reject_settings(Strategy::OrganizeInPlace, None));
+    let plan = build_plan(&[], &rejects, &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 1);
+    assert!(plan.sidecars.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_names_get_a_sidecar() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let (_t, src, dst) = setup(&[]);
+    let odd = src.join(OsString::from_vec(b"caf\xe9.jpg".to_vec()));
+    write(&odd);
+    let items = [rated(item(&odd, day(), &[]), 3, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    let expected = dst.join(OsString::from_vec(b"caf\xe9.xmp".to_vec()));
+    assert_eq!(plan.sidecars[0].path, expected);
+}
+
+#[test]
+fn plan_item_takes_rating_and_label_from_the_row() {
+    let mut r = row(Path::new("/x/a.jpg"), Decision::Keep, "t");
+    r.rating = Rating::new(5).unwrap();
+    r.label = Label::Purple;
+    let items = keep_items(&[r], |_| None);
+    assert_eq!(items[0].rating.stars(), 5);
+    assert_eq!(items[0].label, Label::Purple);
 }

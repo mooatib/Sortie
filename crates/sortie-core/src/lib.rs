@@ -15,6 +15,7 @@ pub mod session;
 pub mod sort;
 pub mod tags;
 pub mod thumbnail;
+pub mod xmp;
 
 pub use decision::{Counters, Decision};
 pub use error::{MetadataError, PreviewError, ScanError};
@@ -28,11 +29,12 @@ pub use journal::{
 pub use metadata::{Metadata, read_metadata};
 pub use plan::{
     CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternError, PatternInput,
-    PlanError, PlanItem, PlannedOp, SkipReason, Skipped, Strategy, build_plan, items_at,
-    keep_items, reject_items,
+    PlanError, PlanItem, PlannedOp, PlannedSidecar, SidecarBase, SkipReason, Skipped, Strategy,
+    build_plan, items_at, keep_items, reject_items,
 };
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
 pub use sort::{SortKey, SortOrder, sort_entries};
 pub use tags::{Common, Label, Rating, TagError, TagSet, normalize_tag};
+pub use xmp::{XmpError, XmpMetadata, render_sidecar, sidecar_path};
