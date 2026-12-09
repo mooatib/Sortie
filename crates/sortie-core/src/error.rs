@@ -25,3 +25,38 @@ pub enum ScanError {
         source: io::Error,
     },
 }
+
+/// Errors raised while making a preview of a file.
+#[derive(Debug, thiserror::Error)]
+pub enum PreviewError {
+    /// The file could not be read (missing, permission denied, or it vanished).
+    #[error("cannot read {path}: {source}")]
+    Io {
+        /// The file that could not be read.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+    /// The file's extension has no preview decoder.
+    #[error("no preview for {path}")]
+    Unsupported {
+        /// The file that has no decoder.
+        path: PathBuf,
+    },
+    /// The file has a supported extension but its contents could not be decoded.
+    #[error("cannot decode {path}: {source}")]
+    Decode {
+        /// The file that could not be decoded.
+        path: PathBuf,
+        /// The decoder's error.
+        #[source]
+        source: image::ImageError,
+    },
+    /// The image is larger than the decoder's limits allow.
+    #[error("{path} is too large to preview")]
+    TooLarge {
+        /// The image that exceeds the limits.
+        path: PathBuf,
+    },
+}

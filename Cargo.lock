@@ -4557,6 +4557,7 @@ name = "sortie-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "image",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
@@ -4567,6 +4568,7 @@ name = "sortie-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "image",
  "sortie-core",
 ]
 

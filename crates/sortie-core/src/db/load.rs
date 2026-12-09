@@ -1,6 +1,6 @@
 //! Matches stored decisions to a fresh scan, and re-links files that were moved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
@@ -68,6 +68,15 @@ pub fn match_rows(
         }
     }
 
+    // Paths still held by stored rows that matched nothing, for example a file that was
+    // overwritten in place. A relink onto such a path would break the unique path rule.
+    let occupied: HashSet<Vec<u8>> = stored
+        .iter()
+        .enumerate()
+        .filter(|(row_ix, _)| !used[*row_ix])
+        .map(|(_, row)| encode_path(&row.rel_path))
+        .collect();
+
     let mut by_hash: HashMap<QuickHash, Vec<usize>> = HashMap::new();
     for (row_ix, row) in stored.iter().enumerate() {
         if let (false, Some(hash)) = (used[row_ix], row.quick_hash) {
@@ -76,6 +85,9 @@ pub fn match_rows(
     }
     for (ix, entry) in entries.iter().enumerate() {
         if matched[ix] || by_hash.is_empty() {
+            continue;
+        }
+        if occupied.contains(&encode_path(relative(&entry.path, root))) {
             continue;
         }
         let Some(hash) = hash_of(&entry.path) else {
@@ -224,6 +236,24 @@ mod tests {
                 mtime_ns: entry(root, "new.raf", 9, 50).mtime_ns(),
             }]
         );
+    }
+
+    #[test]
+    fn relink_onto_a_path_held_by_a_stale_row_is_skipped() {
+        let root = Path::new("/r");
+        let hash = [4u8; 32];
+        // b.jpg was overwritten in place, so its stored row no longer matches the file on disk.
+        let rows = [
+            stored(1, "a.jpg", 5, 100, Some(hash), Decision::Keep),
+            stored(2, "b.jpg", 6, 200, None, Decision::Keep),
+        ];
+        // a.jpg was renamed to b.jpg: its fingerprint matches row 1, but b.jpg is taken.
+        let scanned = [entry(root, "b.jpg", 5, 300)];
+
+        let result = match_rows(&scanned, root, &rows, |_| Some(hash));
+
+        assert_eq!(result.decisions, vec![Decision::Undecided]);
+        assert!(result.relinks.is_empty());
     }
 
     #[test]
