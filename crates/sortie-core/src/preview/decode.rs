@@ -1,6 +1,7 @@
 //! Decodes JPEG, PNG and (through their embedded JPEG) DNG and RAF files to RGBA pixels.
 
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
 use image::metadata::Orientation;
@@ -30,11 +31,13 @@ pub struct Pixels {
 pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
     match extension_lowercase(path).as_deref() {
         Some("jpg" | "jpeg" | "png") => {
-            let bytes = std::fs::read(path).map_err(|source| PreviewError::Io {
+            // Stream from the file instead of reading it whole; `BufReader` supplies the
+            // `BufRead + Seek` the image reader needs.
+            let file = File::open(path).map_err(|source| PreviewError::Io {
                 path: path.to_path_buf(),
                 source,
             })?;
-            decode_bytes(path, &bytes, None)
+            decode_bytes(path, BufReader::new(file), None)
         }
         Some("dng" | "raf") => super::raw::decode_raw(path),
         _ => Err(PreviewError::Unsupported {
@@ -43,14 +46,16 @@ pub fn decode(path: &Path) -> Result<Pixels, PreviewError> {
     }
 }
 
-/// Decodes JPEG or PNG bytes (format guessed from the content) into RGBA pixels.
+/// Decodes JPEG or PNG data (format guessed from the content) into RGBA pixels.
 ///
 /// `path` is only used to label errors. The EXIF orientation inside the image is applied;
-/// when the image carries none, `fallback_orientation` (e.g. from a RAW container) is used.
-/// `data` is borrowed: the decoder reads from the slice and nothing is copied up front.
-pub(super) fn decode_bytes(
+/// when the decoder reports no transform, `fallback_orientation` is used instead. (The
+/// decoder cannot tell a missing tag from "normal"; the RAW caller therefore passes the
+/// fallback only for JPEGs it has checked carry no Orientation tag.)
+/// `reader` is taken by value and consumed: the decoder streams from it.
+pub(super) fn decode_bytes<R: BufRead + Seek>(
     path: &Path,
-    data: &[u8],
+    reader: R,
     fallback_orientation: Option<Orientation>,
 ) -> Result<Pixels, PreviewError> {
     let mut limits = Limits::default();
@@ -58,7 +63,7 @@ pub(super) fn decode_bytes(
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
 
-    let mut reader = ImageReader::new(Cursor::new(data))
+    let mut reader = ImageReader::new(reader)
         .with_guessed_format()
         .map_err(|source| PreviewError::Io {
             path: path.to_path_buf(),
@@ -73,8 +78,7 @@ pub(super) fn decode_bytes(
     let mut orientation = decoder
         .orientation()
         .map_err(|source| map_image_error(path, source))?;
-    // The decoder cannot tell "no tag" from "tag says normal", so a normal result
-    // defers to the container's orientation.
+    // A "normal" result defers to the caller's fallback (see the function docs).
     if orientation == Orientation::NoTransforms
         && let Some(fallback) = fallback_orientation
     {

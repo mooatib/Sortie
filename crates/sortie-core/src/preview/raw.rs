@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use image::metadata::Orientation;
@@ -24,6 +24,8 @@ const RAF_HEADER_LEN: usize = 92;
 
 /// An embedded JPEG larger than this is skipped (also bounds the allocation).
 const MAX_JPEG_BYTES: u64 = 64 * 1024 * 1024;
+/// Most JPEG marker segments hopped over while looking for the frame header.
+const MAX_MARKER_HOPS: usize = 64;
 /// Deepest SubIFD nesting followed.
 const MAX_DEPTH: u32 = 4;
 /// Most IFDs visited per file.
@@ -32,6 +34,7 @@ const MAX_IFDS: usize = 32;
 const MAX_VALUES: u32 = 256;
 
 const TAG_COMPRESSION: u16 = 259;
+const TAG_PHOTOMETRIC: u16 = 262;
 const TAG_STRIP_OFFSETS: u16 = 273;
 const TAG_ORIENTATION: u16 = 274;
 const TAG_STRIP_BYTE_COUNTS: u16 = 279;
@@ -41,8 +44,16 @@ const TAG_JPEG_LENGTH: u16 = 514;
 
 const TYPE_SHORT: u16 = 3;
 const TYPE_LONG: u16 = 4;
+/// TIFF type IFD: like LONG, an offset to another IFD (used by SubIFDs).
+const TYPE_IFD: u16 = 13;
 
-/// Decodes the embedded JPEG preview of a `.dng` or `.raf` file.
+/// PhotometricInterpretation values of raw sensor rasters (CFA, LinearRaw).
+const PHOTOMETRIC_CFA: u32 = 32803;
+const PHOTOMETRIC_LINEAR_RAW: u32 = 34892;
+
+/// Decodes the embedded JPEG preview of a DNG or Fuji RAF file.
+///
+/// The container kind is decided by sniffing the magic bytes, not the extension.
 pub fn decode_raw(path: &Path) -> Result<Pixels, PreviewError> {
     let io_err = |source| PreviewError::Io {
         path: path.to_path_buf(),
@@ -51,48 +62,103 @@ pub fn decode_raw(path: &Path) -> Result<Pixels, PreviewError> {
     let malformed = || PreviewError::MalformedContainer {
         path: path.to_path_buf(),
     };
-
-    let is_raf = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("raf"));
+    let too_large = || PreviewError::TooLarge {
+        path: path.to_path_buf(),
+    };
 
     let mut source = Source::open(path).map_err(io_err)?;
+    let prefix_len = source.len.min(RAF_MAGIC.len() as u64);
+    let is_raf = source
+        .read_range(0, prefix_len)
+        .map_err(io_err)?
+        .is_some_and(|prefix| prefix == RAF_MAGIC);
+
     if is_raf {
         let (offset, length) = raf_jpeg_range(&mut source)
             .map_err(io_err)?
             .ok_or_else(malformed)?;
-        let jpeg = source
-            .read_range(offset, length)
-            .map_err(io_err)?
-            .ok_or_else(malformed)?;
+        let jpeg = match source.read_candidate(offset, length).map_err(io_err)? {
+            Range::Data(jpeg) => jpeg,
+            Range::OutOfFile => return Err(malformed()),
+            Range::TooLarge => return Err(too_large()),
+        };
         if !jpeg.starts_with(&[0xFF, 0xD8]) {
             return Err(malformed());
         }
-        return decode_bytes(path, &jpeg, None);
+        return decode_bytes(path, Cursor::new(jpeg.as_slice()), None);
     }
 
     let tiff = read_tiff(&mut source)
         .map_err(io_err)?
         .ok_or_else(malformed)?;
+    // The last Io or TooLarge problem is reported if no candidate works; other failures
+    // (not a decodable JPEG) just mean "try the next one".
+    let mut last_error: Option<PreviewError> = None;
     for candidate in &tiff.candidates {
-        let Some(jpeg) = source
-            .read_range(candidate.offset, candidate.length)
-            .map_err(io_err)?
-        else {
-            continue;
-        };
-        if !jpeg.starts_with(&[0xFF, 0xD8]) {
-            continue;
-        }
-        // A candidate that does not decode (e.g. the lossless raster) is skipped.
-        if let Ok(pixels) = decode_bytes(path, &jpeg, tiff.orientation) {
-            return Ok(pixels);
+        match try_candidate(path, &mut source, candidate, tiff.orientation) {
+            Ok(Some(pixels)) => return Ok(pixels),
+            Ok(None) => {}
+            Err(error) => last_error = Some(error),
         }
     }
-    Err(PreviewError::NoEmbeddedPreview {
+    Err(
+        last_error.unwrap_or_else(|| PreviewError::NoEmbeddedPreview {
+            path: path.to_path_buf(),
+        }),
+    )
+}
+
+/// Tries one candidate range. `Ok(None)` means "not a usable JPEG, move on"; `Err` is an
+/// Io or TooLarge problem worth reporting if nothing else works.
+fn try_candidate(
+    path: &Path,
+    source: &mut Source,
+    candidate: &Candidate,
+    ifd0_orientation: Option<Orientation>,
+) -> Result<Option<Pixels>, PreviewError> {
+    let io_err = |source| PreviewError::Io {
         path: path.to_path_buf(),
-    })
+        source,
+    };
+    // Peek at the markers first: the lossless raster is tens of MB and cannot decode.
+    if !source
+        .looks_decodable(candidate.offset, candidate.length)
+        .map_err(io_err)?
+    {
+        return Ok(None);
+    }
+    let jpeg = match source
+        .read_candidate(candidate.offset, candidate.length)
+        .map_err(io_err)?
+    {
+        Range::Data(jpeg) => jpeg,
+        Range::OutOfFile => return Ok(None),
+        Range::TooLarge => {
+            return Err(PreviewError::TooLarge {
+                path: path.to_path_buf(),
+            });
+        }
+    };
+    // The DNG's orientation is only a fallback for a JPEG without its own tag.
+    let fallback = if jpeg_has_exif_orientation(&jpeg) {
+        None
+    } else {
+        ifd0_orientation
+    };
+    match decode_bytes(path, Cursor::new(jpeg.as_slice()), fallback) {
+        Ok(pixels) => Ok(Some(pixels)),
+        Err(error @ (PreviewError::Io { .. } | PreviewError::TooLarge { .. })) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Result of asking for a byte range of the file.
+enum Range {
+    Data(Vec<u8>),
+    /// The range does not lie inside the file.
+    OutOfFile,
+    /// The range is inside the file but bigger than `MAX_JPEG_BYTES`.
+    TooLarge,
 }
 
 /// A file opened for ranged reads that remembers its length for bounds checks.
@@ -108,22 +174,138 @@ impl Source {
         Ok(Self { file, len })
     }
 
-    /// Reads `length` bytes at `offset`. `None` if the range leaves the file or is
-    /// bigger than `MAX_JPEG_BYTES`, so no allocation is sized from untrusted input
-    /// before it is checked.
-    fn read_range(&mut self, offset: u64, length: u64) -> io::Result<Option<Vec<u8>>> {
+    /// Reads `length` bytes at `offset`. The checks come before the allocation, so no
+    /// buffer is ever sized from untrusted input.
+    fn read_candidate(&mut self, offset: u64, length: u64) -> io::Result<Range> {
         let Some(end) = offset.checked_add(length) else {
-            return Ok(None);
+            return Ok(Range::OutOfFile);
         };
-        if end > self.len || length > MAX_JPEG_BYTES {
-            return Ok(None);
+        if end > self.len {
+            return Ok(Range::OutOfFile);
+        }
+        if length > MAX_JPEG_BYTES {
+            return Ok(Range::TooLarge);
         }
         self.file.seek(SeekFrom::Start(offset))?;
         // `length` is bounded by the file size and the cap, so this fits in memory and usize.
         let mut buf = vec![0u8; length as usize];
         self.file.read_exact(&mut buf)?;
-        Ok(Some(buf))
+        Ok(Range::Data(buf))
     }
+
+    /// Like `read_candidate` for small structural reads: `None` for any bad range.
+    fn read_range(&mut self, offset: u64, length: u64) -> io::Result<Option<Vec<u8>>> {
+        Ok(match self.read_candidate(offset, length)? {
+            Range::Data(data) => Some(data),
+            Range::OutOfFile | Range::TooLarge => None,
+        })
+    }
+
+    /// Walks the JPEG marker segments at the start of a candidate (a few bytes each, no
+    /// bulk read) and says whether it starts with SOI and has a frame type the decoder
+    /// handles (baseline, extended sequential or progressive Huffman). Lossless,
+    /// arithmetic-coded and hierarchical frames, and a scan before any frame, say `false`.
+    fn looks_decodable(&mut self, offset: u64, length: u64) -> io::Result<bool> {
+        let Some(end) = offset.checked_add(length).filter(|&end| end <= self.len) else {
+            return Ok(false);
+        };
+        match self.read_range(offset, 2)? {
+            Some(soi) if soi == [0xFF, 0xD8] => {}
+            _ => return Ok(false),
+        }
+        let mut pos = offset + 2;
+        for _ in 0..MAX_MARKER_HOPS {
+            if pos + 4 > end {
+                return Ok(false);
+            }
+            let Some(head) = self.read_range(pos, 4)? else {
+                return Ok(false);
+            };
+            if head[0] != 0xFF {
+                return Ok(false);
+            }
+            let marker = head[1];
+            match marker {
+                // Padding byte: slide forward by one.
+                0xFF => pos += 1,
+                // Markers without a length field (TEM, RSTn, SOI).
+                0x01 | 0xD0..=0xD8 => pos += 2,
+                0xC0..=0xC2 => return Ok(true),
+                // Other frame types: lossless, hierarchical, arithmetic.
+                0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return Ok(false),
+                // A scan or the end before a frame header: nothing decodable.
+                0xDA | 0xD9 => return Ok(false),
+                _ => {
+                    let seg_len = u64::from(u16::from_be_bytes([head[2], head[3]]));
+                    if seg_len < 2 {
+                        return Ok(false);
+                    }
+                    pos += 2 + seg_len;
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// True if the JPEG has an EXIF APP1 segment whose IFD0 contains an Orientation tag.
+/// Works on the bytes already in memory; any malformed part just answers `false`.
+fn jpeg_has_exif_orientation(jpeg: &[u8]) -> bool {
+    let mut pos = 2usize;
+    while let Some(head) = jpeg.get(pos..pos + 4) {
+        if head[0] != 0xFF {
+            return false;
+        }
+        match head[1] {
+            0xFF => pos += 1,
+            0x01 | 0xD0..=0xD8 => pos += 2,
+            0xDA | 0xD9 => return false,
+            marker => {
+                let seg_len = usize::from(u16::from_be_bytes([head[2], head[3]]));
+                if seg_len < 2 {
+                    return false;
+                }
+                let Some(payload) = jpeg.get(pos + 4..pos + 2 + seg_len) else {
+                    return false;
+                };
+                if marker == 0xE1
+                    && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
+                    && tiff_ifd0_has_orientation(tiff)
+                {
+                    return true;
+                }
+                pos += 2 + seg_len;
+            }
+        }
+    }
+    false
+}
+
+/// True if the TIFF block's IFD0 has tag 274.
+fn tiff_ifd0_has_orientation(tiff: &[u8]) -> bool {
+    let endian = match tiff.get(..4) {
+        Some(b"II*\0") => Endian::Little,
+        Some(b"MM\0*") => Endian::Big,
+        _ => return false,
+    };
+    let Some(offset_bytes) = tiff.get(4..8) else {
+        return false;
+    };
+    let ifd0 = endian.u32([
+        offset_bytes[0],
+        offset_bytes[1],
+        offset_bytes[2],
+        offset_bytes[3],
+    ]) as usize;
+    let Some(count) = ifd0.checked_add(2).and_then(|end| tiff.get(ifd0..end)) else {
+        return false;
+    };
+    let count = usize::from(endian.u16([count[0], count[1]]));
+    (0..count).any(|i| {
+        let at = ifd0 + 2 + i * 12;
+        tiff.get(at..at.saturating_add(2))
+            .is_some_and(|t| endian.u16([t[0], t[1]]) == TAG_ORIENTATION)
+    })
 }
 
 /// Offset and length of the JPEG in a RAF header, or `None` if the header is wrong.
@@ -226,11 +408,13 @@ fn read_tiff(source: &mut Source) -> io::Result<Option<TiffInfo>> {
         };
 
         let mut compression = None;
+        let mut photometric = None;
         let (mut jpeg_offset, mut jpeg_length) = (None, None);
         let (mut strip_offsets, mut strip_counts) = (Vec::new(), Vec::new());
         for entry in &ifd.entries {
             match entry.tag {
                 TAG_COMPRESSION => compression = first_value(source, endian, entry)?,
+                TAG_PHOTOMETRIC => photometric = first_value(source, endian, entry)?,
                 TAG_JPEG_OFFSET => jpeg_offset = first_value(source, endian, entry)?,
                 TAG_JPEG_LENGTH => jpeg_length = first_value(source, endian, entry)?,
                 TAG_STRIP_OFFSETS => strip_offsets = values(source, endian, entry)?,
@@ -250,6 +434,14 @@ fn read_tiff(source: &mut Source) -> io::Result<Option<TiffInfo>> {
         }
         first = false;
 
+        // A raw raster is never a preview, even if it is JPEG-compressed.
+        let is_raw_raster = matches!(photometric, Some(PHOTOMETRIC_CFA | PHOTOMETRIC_LINEAR_RAW));
+        if is_raw_raster {
+            if ifd.next != 0 {
+                pending.push((u64::from(ifd.next), depth));
+            }
+            continue;
+        }
         if let (Some(o), Some(l)) = (jpeg_offset, jpeg_length) {
             candidates.push(Candidate {
                 offset: u64::from(o),
@@ -309,7 +501,7 @@ fn read_ifd(source: &mut Source, endian: Endian, offset: u64) -> io::Result<Opti
 fn values(source: &mut Source, endian: Endian, entry: &Entry) -> io::Result<Vec<u32>> {
     let size: u64 = match entry.kind {
         TYPE_SHORT => 2,
-        TYPE_LONG => 4,
+        TYPE_LONG | TYPE_IFD => 4,
         _ => return Ok(Vec::new()),
     };
     if entry.count == 0 || entry.count > MAX_VALUES {
@@ -698,5 +890,162 @@ mod tests {
         for name in ["a.cr2", "a.nef", "a.arw", "a"] {
             assert!(!is_supported(Path::new(name)), "{name}");
         }
+    }
+
+    /// A JPEG with an EXIF APP1 segment holding only an Orientation tag.
+    fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
+        let plain = jpeg(width, height);
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&TAG_ORIENTATION.to_le_bytes());
+        tiff.extend_from_slice(&TYPE_SHORT.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&orientation.to_le_bytes());
+        tiff.extend_from_slice(&[0, 0]);
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend_from_slice(&tiff);
+        let mut out = plain[..2].to_vec();
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+
+    #[test]
+    fn jpeg_own_orientation_wins_over_ifd0() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // The JPEG says "normal" explicitly; the DNG's 6 must not be applied on top.
+        let path = write(
+            dir.path(),
+            "a.dng",
+            &dng_interchange(false, &jpeg_with_orientation(10, 4, 1), Some(6)),
+        );
+        assert_eq!(size(&path), (10, 4));
+        // The JPEG's own rotation is applied, not doubled by the DNG's.
+        let path = write(
+            dir.path(),
+            "b.dng",
+            &dng_interchange(true, &jpeg_with_orientation(10, 4, 6), Some(6)),
+        );
+        assert_eq!(size(&path), (4, 10));
+    }
+
+    #[test]
+    fn raw_raster_photometric_is_never_a_preview() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for photometric in [PHOTOMETRIC_CFA, PHOTOMETRIC_LINEAR_RAW] {
+            let j = jpeg(8, 6);
+            let data_at = 8 + ifd_len(4);
+            let entries = [
+                (TAG_COMPRESSION, TYPE_SHORT, 1, 7),
+                (TAG_PHOTOMETRIC, TYPE_SHORT, 1, photometric),
+                (TAG_STRIP_OFFSETS, TYPE_LONG, 1, data_at),
+                (TAG_STRIP_BYTE_COUNTS, TYPE_LONG, 1, j.len() as u32),
+            ];
+            let mut bytes = header(false);
+            bytes.extend(ifd(false, &entries, 0));
+            bytes.extend_from_slice(&j);
+            let path = write(dir.path(), "a.dng", &bytes);
+            assert!(matches!(
+                decode(&path),
+                Err(PreviewError::NoEmbeddedPreview { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn subifd_list_of_type_ifd_is_followed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let j = jpeg(9, 5);
+        let sub_at = 8 + ifd_len(1);
+        let data_at = sub_at + ifd_len(2);
+        let mut bytes = header(false);
+        bytes.extend(ifd(false, &[(TAG_SUB_IFDS, TYPE_IFD, 1, sub_at)], 0));
+        bytes.extend(ifd(
+            false,
+            &[
+                (TAG_JPEG_OFFSET, TYPE_LONG, 1, data_at),
+                (TAG_JPEG_LENGTH, TYPE_LONG, 1, j.len() as u32),
+            ],
+            0,
+        ));
+        bytes.extend_from_slice(&j);
+        let path = write(dir.path(), "a.dng", &bytes);
+        assert_eq!(size(&path), (9, 5));
+    }
+
+    #[test]
+    fn container_kind_is_sniffed_not_taken_from_the_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let j = jpeg(8, 6);
+        let path = write(dir.path(), "a.dng", &raf(&j, 160, j.len() as u32));
+        assert_eq!(size(&path), (8, 6));
+        let path = write(dir.path(), "b.raf", &dng_interchange(true, &j, None));
+        assert_eq!(size(&path), (8, 6));
+    }
+
+    #[test]
+    fn oversized_in_bounds_range_is_too_large() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let j = jpeg(8, 6);
+        let big = (MAX_JPEG_BYTES + 1) as u32;
+
+        // RAF: a sparse file long enough to contain the claimed range.
+        let mut bytes = raf(&j, 160, big);
+        let path = dir.path().join("a.raf");
+        std::fs::write(&path, &bytes).expect("write");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(160 + u64::from(big)))
+            .expect("extend");
+        assert!(matches!(decode(&path), Err(PreviewError::TooLarge { .. })));
+
+        // DNG: the JPEG starts validly but its claimed length is over the cap. Nothing
+        // else decodes, so the TooLarge problem is the reported error.
+        bytes = dng_interchange(false, &j, None);
+        let len_field = 8 + 2 + 12 + 8; // second entry's count..value: patch its value
+        bytes[len_field..len_field + 4].copy_from_slice(&big.to_le_bytes());
+        let path = dir.path().join("a.dng");
+        std::fs::write(&path, &bytes).expect("write");
+        let total = 8 + u64::from(ifd_len(2)) + u64::from(big);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(total))
+            .expect("extend");
+        assert!(matches!(decode(&path), Err(PreviewError::TooLarge { .. })));
+    }
+
+    /// Writes `bytes` to a temp file and asks `looks_decodable` about all of it.
+    fn looks_decodable(bytes: &[u8]) -> bool {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write(dir.path(), "x.bin", bytes);
+        let mut source = Source::open(&path).expect("open");
+        source.looks_decodable(0, bytes.len() as u64).expect("peek")
+    }
+
+    #[test]
+    fn marker_peek_accepts_baseline_and_progressive_after_big_app_segments() {
+        assert!(looks_decodable(&jpeg(8, 8)));
+        let mut with_app = vec![0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF];
+        with_app.extend(std::iter::repeat_n(0u8, 0xFFFF - 2));
+        with_app.extend_from_slice(&[0xFF, 0xC2, 0, 8, 8, 0, 8, 0, 8, 1]);
+        assert!(looks_decodable(&with_app));
+    }
+
+    #[test]
+    fn marker_peek_rejects_lossless_and_other_unsupported_frames() {
+        for sof in [0xC3u8, 0xC5, 0xC9, 0xCA, 0xCF] {
+            let bytes = [0xFF, 0xD8, 0xFF, sof, 0, 8, 8, 0, 8, 0, 8, 1];
+            assert!(!looks_decodable(&bytes), "SOF {sof:#x}");
+        }
+        // No SOI, scan before frame, and a truncated stream.
+        assert!(!looks_decodable(&[0x00, 0x01, 0x02, 0x03]));
+        assert!(!looks_decodable(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 2]));
+        assert!(!looks_decodable(&[0xFF, 0xD8, 0xFF, 0xE0]));
     }
 }
