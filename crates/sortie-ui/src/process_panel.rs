@@ -225,6 +225,7 @@ impl ProcessPanel {
             return;
         };
         let plan = plan.clone();
+        let run_generation = self.generation;
         let cancel = CancelFlag::new();
         self.run = RunStatus::Running {
             cancel: cancel.clone(),
@@ -258,8 +259,9 @@ impl ProcessPanel {
                     }
                 }
                 let done = outcome.is_some();
-                let updated =
-                    this.update(cx, |this, cx| this.apply_run_update(latest, outcome, cx));
+                let updated = this.update(cx, |this, cx| {
+                    this.apply_run_update(latest, outcome, run_generation, cx)
+                });
                 if done || updated.is_err() {
                     break;
                 }
@@ -272,6 +274,7 @@ impl ProcessPanel {
         &mut self,
         latest: Option<Progress>,
         outcome: Option<Result<RunReport, String>>,
+        run_generation: u64,
         cx: &mut Context<Self>,
     ) {
         if let (Some(progress), RunStatus::Running { progress: slot, .. }) = (latest, &mut self.run)
@@ -280,12 +283,16 @@ impl ProcessPanel {
         }
         match outcome {
             None => {}
-            Some(Ok(report)) => {
-                self.run = RunStatus::Finished(report);
-                self.plan_consumed = true;
+            Some(result) => {
+                match result {
+                    Ok(report) => self.run = RunStatus::Finished(report),
+                    Err(message) => self.run = RunStatus::Failed(message),
+                }
+                if run_generation == self.generation {
+                    self.plan_consumed = true;
+                }
                 self.refresh_undo_target(cx);
             }
-            Some(Err(message)) => self.run = RunStatus::Failed(message),
         }
         cx.notify();
     }
