@@ -26,6 +26,21 @@ pub enum ScanError {
     },
 }
 
+/// Errors raised while reading the metadata of a file.
+/// A file with no EXIF, or contents we cannot parse, is not an error: its fields are just empty.
+#[derive(Debug, thiserror::Error)]
+pub enum MetadataError {
+    /// The file could not be opened or read (missing, permission denied, or it vanished).
+    #[error("cannot read {path}: {source}")]
+    Io {
+        /// The file that could not be read.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+}
+
 /// Errors raised while making a preview of a file.
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewError {
