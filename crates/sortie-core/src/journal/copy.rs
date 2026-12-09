@@ -1,0 +1,95 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use crate::hash::QuickHash;
+
+const BUFFER: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyOutcome {
+    pub size: u64,
+    pub hash: QuickHash,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CopyError {
+    #[error("the source file is gone")]
+    SourceVanished,
+    #[error("a file already exists at the destination")]
+    DestinationExists,
+    #[error("cannot read the source: {0}")]
+    Source(#[source] io::Error),
+    #[error("cannot write the destination: {0}")]
+    Destination(#[source] io::Error),
+    #[error("the copy does not match the source")]
+    VerifyFailed,
+}
+
+pub fn hash_file(path: &Path) -> io::Result<(u64, QuickHash)> {
+    let mut file = File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; BUFFER];
+    let mut size: u64 = 0;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        size += read as u64;
+    }
+    Ok((size, *hasher.finalize().as_bytes()))
+}
+
+pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyError> {
+    let mut input = File::open(source).map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => CopyError::SourceVanished,
+        _ => CopyError::Source(err),
+    })?;
+    let output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::AlreadyExists => CopyError::DestinationExists,
+            _ => CopyError::Destination(err),
+        })?;
+    match stream_and_verify(&mut input, output, destination) {
+        Ok(outcome) => Ok(outcome),
+        Err(err) => {
+            let _ = fs::remove_file(destination);
+            Err(err)
+        }
+    }
+}
+
+fn stream_and_verify(
+    input: &mut File,
+    mut output: File,
+    destination: &Path,
+) -> Result<CopyOutcome, CopyError> {
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; BUFFER];
+    let mut size: u64 = 0;
+    loop {
+        let read = input.read(&mut buffer).map_err(CopyError::Source)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        output
+            .write_all(&buffer[..read])
+            .map_err(CopyError::Destination)?;
+        size += read as u64;
+    }
+    output.flush().map_err(CopyError::Destination)?;
+    output.sync_all().map_err(CopyError::Destination)?;
+    drop(output);
+    let hash = *hasher.finalize().as_bytes();
+    let (written_size, written_hash) = hash_file(destination).map_err(CopyError::Destination)?;
+    if written_size != size || written_hash != hash {
+        return Err(CopyError::VerifyFailed);
+    }
+    Ok(CopyOutcome { size, hash })
+}
