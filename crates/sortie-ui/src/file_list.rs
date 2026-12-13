@@ -559,7 +559,6 @@ impl FileListView {
     }
 
     fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
-        let language = Language::current(cx);
         let columns = self.columns;
         range
             .map(|grid_row| {
