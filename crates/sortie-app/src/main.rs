@@ -1,6 +1,6 @@
 use gpui::{App, AppContext, Bounds, Context, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
-use sortie_ui::SortieWindow;
+use sortie_ui::{Language, SortieWindow};
 
 fn main() {
     application().run(|cx: &mut App| {
@@ -11,6 +11,7 @@ fn main() {
         })
         .detach();
 
+        cx.set_global(Language::from_env());
         sortie_ui::bind_keys(cx);
         let db_path = dirs::data_dir().map(|dir| dir.join("Sortie").join("sortie.db"));
         let thumbnail_dir = dirs::cache_dir()
