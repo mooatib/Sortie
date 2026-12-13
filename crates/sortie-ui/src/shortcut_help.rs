@@ -1,96 +1,74 @@
 use gpui::{FocusHandle, div, prelude::*, px, rgb};
 
+use crate::i18n::{Language, Text};
+
 pub const KEY_CONTEXT: &str = "ShortcutHelp";
 
-const SECTIONS: &[(&str, &[(&str, &str)])] = &[
+const SECTIONS: &[(Text, &[(&str, Text)])] = &[
     (
-        "Browse files",
+        Text::SectionBrowse,
         &[
-            (
-                "Up / Down",
-                "Select the file above or below. In the tag box: highlight a suggestion",
-            ),
-            (
-                "Left / Right",
-                "Select the previous or next file. In the tag box: move the cursor",
-            ),
-            ("Shift + Up / Down", "Extend the file selection up or down"),
-            (
-                "Shift + Left / Right",
-                "Extend the file selection. In the tag box: select text",
-            ),
-            (
-                "Ctrl/Cmd + A",
-                "Select all files. In the tag box: select all text",
-            ),
-            ("G", "Switch between list and grid view"),
-            ("Ctrl/Cmd + O", "Open a folder"),
+            ("Up / Down", Text::DescUpDown),
+            ("Left / Right", Text::DescLeftRight),
+            ("Shift + Up / Down", Text::DescShiftUpDown),
+            ("Shift + Left / Right", Text::DescShiftLeftRight),
+            ("Ctrl/Cmd + A", Text::DescSelectAll),
+            ("G", Text::DescGrid),
+            ("Ctrl/Cmd + O", Text::DescOpen),
         ],
     ),
     (
-        "View the image",
+        Text::SectionView,
         &[
-            ("Z", "Zoom the image to actual size"),
-            ("F", "Fit the image to the panel"),
-            ("=", "Zoom in"),
-            ("-", "Zoom out"),
+            ("Z", Text::DescZoomActual),
+            ("F", Text::DescFit),
+            ("=", Text::DescZoomIn),
+            ("-", Text::DescZoomOut),
         ],
     ),
     (
-        "Decide and label",
+        Text::SectionDecide,
         &[
-            ("P", "Keep the selected files"),
-            ("X", "Reject the selected files"),
-            ("U", "Mark the selected files undecided"),
-            ("0 to 5", "Set the rating: 0 clears it, 1 to 5 are stars"),
-            ("6, 7, 8, 9", "Set the label to red, yellow, green or blue"),
-            ("Ctrl/Cmd + 9", "Set the label to purple"),
-            ("L", "Clear the label"),
+            ("P", Text::DescKeep),
+            ("X", Text::DescReject),
+            ("U", Text::DescUndecided),
+            ("0 to 5", Text::DescRating),
+            ("6, 7, 8, 9", Text::DescLabels),
+            ("Ctrl/Cmd + 9", Text::DescPurple),
+            ("L", Text::DescClearLabel),
         ],
     ),
     (
-        "Tag",
+        Text::Tag,
         &[
-            ("T", "Focus the tag box"),
-            ("Enter", "Add the typed tag to the selected files"),
-            ("Home / End", "Move to the start or end of the tag text"),
-            ("Backspace / Delete", "Delete text in the tag box"),
-            ("Ctrl/Cmd + V / X / C", "Paste, cut or copy in the tag box"),
+            ("T", Text::DescFocusTag),
+            ("Enter", Text::DescEnter),
+            ("Home / End", Text::DescHomeEnd),
+            ("Backspace / Delete", Text::DescBackspace),
+            ("Ctrl/Cmd + V / X / C", Text::DescClipboard),
         ],
     ),
+    (Text::ProcessTitle, &[("Ctrl/Cmd + E", Text::DescProcess)]),
     (
-        "Process",
-        &[(
-            "Ctrl/Cmd + E",
-            "Open the Process panel to preview the moves, then run them",
-        )],
-    ),
-    (
-        "General",
-        &[
-            ("?", "Show or hide this list"),
-            (
-                "Escape",
-                "Close this list or the Process panel, or cancel tag entry",
-            ),
-        ],
+        Text::SectionGeneral,
+        &[("?", Text::DescHelp), ("Escape", Text::DescEscape)],
     ),
 ];
 
-pub fn overlay(focus: &FocusHandle) -> impl IntoElement {
+pub fn overlay(focus: &FocusHandle, language: Language) -> impl IntoElement {
     let sections = SECTIONS.iter().map(|(title, rows)| {
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_color(rgb(0x888888)).child(*title))
+            .child(div().text_color(rgb(0x888888)).child(title.get(language)))
             .children(rows.iter().map(|(keys, description)| {
                 div()
                     .flex()
                     .flex_row()
                     .gap_3()
                     .child(div().w(px(220.)).flex_none().child(*keys))
-                    .child(*description)
+                    .child(description.get(language))
             }))
     });
     div()
@@ -113,11 +91,11 @@ pub fn overlay(focus: &FocusHandle) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .child(div().text_lg().child("Keyboard shortcuts"))
+                .child(div().text_lg().child(Text::ShortcutsTitle.get(language)))
                 .child(
                     div()
                         .text_color(rgb(0x888888))
-                        .child("Press ? or Escape to close"),
+                        .child(Text::ShortcutsClose.get(language)),
                 ),
         )
         .children(sections)
@@ -131,14 +109,21 @@ mod tests {
 
     #[test]
     fn shortcut_rows_are_complete_and_unique() {
-        let rows: Vec<(&str, &str)> = SECTIONS
+        let rows: Vec<(&str, Text)> = SECTIONS
             .iter()
             .flat_map(|(_, rows)| rows.iter().copied())
             .collect();
         assert!(!rows.is_empty());
         for (keys, description) in &rows {
             assert!(!keys.is_empty(), "row with empty keys");
-            assert!(!description.is_empty(), "row {keys} has no description");
+            assert!(
+                !description.get(Language::En).is_empty(),
+                "row {keys} has no English description"
+            );
+            assert!(
+                !description.get(Language::Fr).is_empty(),
+                "row {keys} has no French description"
+            );
         }
         let unique: HashSet<&str> = rows.iter().map(|(keys, _)| *keys).collect();
         assert_eq!(unique.len(), rows.len(), "duplicate key in shortcut table");
