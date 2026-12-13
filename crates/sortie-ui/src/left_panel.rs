@@ -1,12 +1,14 @@
-use gpui::{ClickEvent, Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, ElementId, Stateful, div, prelude::*, px};
 use sortie_core::format::format_size;
 use sortie_core::{Decision, Filter, Label, Rating};
 
 use crate::i18n::{Language, Text, fill, label_name, plural};
+use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoElement {
     let lang = Language::current(cx);
+    let palette = Palette::current(cx);
     let list = view.list().read(cx);
     let counters = list.session().counters();
     let total_size: u64 = list.session().rows().iter().map(|r| r.entry.size).sum();
@@ -37,9 +39,9 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         .gap_3()
         .p_3()
         .border_r_1()
-        .border_color(rgb(0x333333))
+        .border_color(palette.divider)
         .child(
-            button("open-folder", Text::OpenFolderButton.get(lang)).on_click(cx.listener(
+            button(palette, "open-folder", Text::OpenFolderButton.get(lang)).on_click(cx.listener(
                 |this, _: &ClickEvent, window, cx| {
                     this.open_folder(window, cx);
                 },
@@ -47,6 +49,7 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         )
         .child(
             button(
+                palette,
                 "toggle-subfolders",
                 checkbox_label(view.include_subfolders(), lang),
             )
@@ -57,7 +60,7 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x999999))
+                .text_color(palette.text_muted)
                 .child(folder_label),
         )
         .child(div().child(status))
@@ -89,19 +92,24 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
             cx,
         ))
         .when(view.error_count() > 0, |panel| {
-            panel.child(div().text_sm().text_color(rgb(0xe0a040)).child(fill(
-                Text::UnreadItems.get(lang),
-                &[
-                    ("count", &view.error_count().to_string()),
-                    (
-                        "item",
-                        plural(view.error_count(), Text::ItemOne, Text::ItemMany, lang),
-                    ),
-                ],
-            )))
+            panel.child(
+                div()
+                    .text_sm()
+                    .text_color(palette.warning_unread)
+                    .child(fill(
+                        Text::UnreadItems.get(lang),
+                        &[
+                            ("count", &view.error_count().to_string()),
+                            (
+                                "item",
+                                plural(view.error_count(), Text::ItemOne, Text::ItemMany, lang),
+                            ),
+                        ],
+                    )),
+            )
         })
         .when(view.skipped_symlinks() > 0, |panel| {
-            panel.child(div().text_sm().text_color(rgb(0x999999)).child(fill(
+            panel.child(div().text_sm().text_color(palette.text_muted).child(fill(
                 Text::SkippedSymlinks.get(lang),
                 &[
                     ("count", &view.skipped_symlinks().to_string()),
@@ -121,7 +129,7 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
             panel.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0xe06060))
+                    .text_color(palette.error)
                     .child(notice.to_string()),
             )
         })
@@ -137,11 +145,12 @@ fn filter_section(
     lang: Language,
     cx: &mut Context<SortieWindow>,
 ) -> Div {
+    let palette = Palette::current(cx);
     let mut section = div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(heading(Text::Filter.get(lang)));
+        .child(heading(palette, Text::Filter.get(lang)));
 
     let mut decisions = row_box().child(choice(
         ("filter-decision", 0),
@@ -168,7 +177,7 @@ fn filter_section(
     }
     section = section.child(decisions);
 
-    let mut ratings = row_box().child(small_label(Text::Rating.get(lang)));
+    let mut ratings = row_box().child(small_label(palette, Text::Rating.get(lang)));
     for stars in 0..=Rating::MAX {
         let rating = Rating::new(stars).unwrap_or_default();
         let text = if stars == 0 {
@@ -187,7 +196,7 @@ fn filter_section(
     section = section.child(ratings);
 
     let mut labels = row_box()
-        .child(small_label(Text::Label.get(lang)))
+        .child(small_label(palette, Text::Label.get(lang)))
         .child(choice(
             ("filter-label", 0),
             Text::FilterAny.get(lang),
@@ -217,7 +226,7 @@ fn filter_section(
     section = section.child(labels);
 
     let mut tag_row = row_box()
-        .child(small_label(Text::Tag.get(lang)))
+        .child(small_label(palette, Text::Tag.get(lang)))
         .child(choice(
             ("filter-tag", 0),
             Text::FilterAny.get(lang),
@@ -256,16 +265,16 @@ fn filter_section(
 
     if filter.is_active() {
         section = section
-            .child(div().text_sm().text_color(rgb(0x999999)).child(fill(
+            .child(div().text_sm().text_color(palette.text_muted).child(fill(
                 Text::FilesShown.get(lang),
                 &[("shown", &shown.to_string()), ("total", &total.to_string())],
             )))
             .child(
-                button("filter-clear", Text::ClearFilters.get(lang)).on_click(cx.listener(
-                    |this, _: &ClickEvent, _window, cx| {
+                button(palette, "filter-clear", Text::ClearFilters.get(lang)).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.set_filter(Filter::default(), cx);
-                    },
-                )),
+                    }),
+                ),
             );
     }
     section
@@ -282,12 +291,12 @@ fn row_box() -> Div {
     div().flex().flex_wrap().items_center().gap_1()
 }
 
-fn heading(text: &'static str) -> Div {
-    div().text_sm().text_color(rgb(0x999999)).child(text)
+fn heading(palette: Palette, text: &'static str) -> Div {
+    div().text_sm().text_color(palette.text_muted).child(text)
 }
 
-fn small_label(text: &'static str) -> Div {
-    div().text_xs().text_color(rgb(0x999999)).child(text)
+fn small_label(palette: Palette, text: &'static str) -> Div {
+    div().text_xs().text_color(palette.text_muted).child(text)
 }
 
 fn choice(
@@ -297,11 +306,12 @@ fn choice(
     next: Filter,
     cx: &mut Context<SortieWindow>,
 ) -> Stateful<Div> {
-    button(id, text)
+    let palette = Palette::current(cx);
+    button(palette, id, text)
         .px_2()
         .py_1()
         .text_sm()
-        .when(active, |item| item.bg(rgb(0x2d4f7c)))
+        .when(active, |item| item.bg(palette.selection))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             this.set_filter(next.clone(), cx);
         }))
@@ -312,14 +322,14 @@ fn checkbox_label(checked: bool, language: Language) -> String {
     format!("[{mark}] {}", Text::IncludeSubfolders.get(language))
 }
 
-fn button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
+fn button(palette: Palette, id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
         .px_3()
         .py_2()
         .rounded_md()
-        .bg(rgb(0x2d2d2d))
+        .bg(palette.button_bg)
         .cursor_pointer()
-        .hover(|b| b.bg(rgb(0x3a3a3a)))
+        .hover(|b| b.bg(palette.button_hover))
         .child(label.into())
 }

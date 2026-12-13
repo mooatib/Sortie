@@ -1,0 +1,304 @@
+use gpui::{App, Hsla, WindowAppearance, hsla, rgb, rgba};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Light,
+    Dark,
+}
+
+impl gpui::Global for Mode {}
+
+impl Mode {
+    pub fn from_appearance(appearance: WindowAppearance) -> Self {
+        match appearance {
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Self::Light,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::Dark,
+        }
+    }
+
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or(Self::Dark)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub root_bg: Hsla,
+    pub well_bg: Hsla,
+    pub overlay_bg: Hsla,
+    pub dropdown_bg: Hsla,
+    pub row_hover: Hsla,
+    pub chip_bg: Hsla,
+    pub chip_partial_bg: Hsla,
+    pub button_bg: Hsla,
+    pub button_hover: Hsla,
+    pub primary_bg: Hsla,
+    pub selection: Hsla,
+    pub cursor: Hsla,
+    pub divider: Hsla,
+    pub tile_border: Hsla,
+    pub tile_border_cursor: Hsla,
+    pub dropdown_border: Hsla,
+    pub input_border: Hsla,
+    pub accent: Hsla,
+    pub text: Hsla,
+    pub text_hover: Hsla,
+    pub text_muted: Hsla,
+    pub text_subtle: Hsla,
+    pub text_dim: Hsla,
+    pub text_secondary: Hsla,
+    pub text_toggle: Hsla,
+    pub text_tags: Hsla,
+    pub placeholder: Hsla,
+    pub caret: Hsla,
+    pub text_selection: Hsla,
+    pub warning: Hsla,
+    pub warning_unread: Hsla,
+    pub rating: Hsla,
+    pub error: Hsla,
+    pub operation_label: Hsla,
+    pub decision_keep: Hsla,
+    pub decision_reject: Hsla,
+    pub decision_undecided: Hsla,
+    pub label_red: Hsla,
+    pub label_yellow: Hsla,
+    pub label_green: Hsla,
+    pub label_blue: Hsla,
+    pub label_purple: Hsla,
+}
+
+fn opaque(hex: u32) -> Hsla {
+    Hsla::from(rgb(hex))
+}
+
+fn translucent(hex: u32) -> Hsla {
+    Hsla::from(rgba(hex))
+}
+
+impl Palette {
+    pub fn for_mode(mode: Mode) -> Self {
+        match mode {
+            Mode::Light => Self::light(),
+            Mode::Dark => Self::dark(),
+        }
+    }
+
+    pub fn current(cx: &App) -> Self {
+        Self::for_mode(Mode::current(cx))
+    }
+
+    fn dark() -> Self {
+        Self {
+            root_bg: opaque(0x1e1e1e),
+            well_bg: opaque(0x161616),
+            overlay_bg: opaque(0x000000),
+            dropdown_bg: opaque(0x2a2a2a),
+            row_hover: opaque(0x2a2a2a),
+            chip_bg: opaque(0x34455c),
+            chip_partial_bg: opaque(0x2a2a2a),
+            button_bg: opaque(0x2d2d2d),
+            button_hover: opaque(0x3a3a3a),
+            primary_bg: opaque(0x2d6a3d),
+            selection: opaque(0x2d4f7c),
+            cursor: opaque(0x3a6199),
+            divider: opaque(0x333333),
+            tile_border: opaque(0x2a2a2a),
+            tile_border_cursor: opaque(0x9cc8ff),
+            dropdown_border: opaque(0x444444),
+            input_border: opaque(0x444444),
+            accent: opaque(0x4a86d0),
+            text: opaque(0xdddddd),
+            text_hover: opaque(0xffffff),
+            text_muted: opaque(0x999999),
+            text_subtle: opaque(0x888888),
+            text_dim: opaque(0x777777),
+            text_secondary: opaque(0xaaaaaa),
+            text_toggle: opaque(0xbbbbbb),
+            text_tags: opaque(0x9aa7b8),
+            placeholder: hsla(0., 0., 0.6, 0.6),
+            caret: opaque(0x7fb2ff),
+            text_selection: translucent(0x4a86d066),
+            warning: opaque(0xe0a030),
+            warning_unread: opaque(0xe0a040),
+            rating: opaque(0xe0b030),
+            error: opaque(0xe06060),
+            operation_label: opaque(0x88aacc),
+            decision_keep: opaque(0x58b368),
+            decision_reject: opaque(0xd96c6c),
+            decision_undecided: opaque(0x777777),
+            label_red: opaque(0xd9534f),
+            label_yellow: opaque(0xe0b030),
+            label_green: opaque(0x58b368),
+            label_blue: opaque(0x4a86d0),
+            label_purple: opaque(0x9b6bd0),
+        }
+    }
+
+    fn light() -> Self {
+        Self {
+            root_bg: opaque(0xf3f3f3),
+            well_bg: opaque(0xffffff),
+            overlay_bg: translucent(0xffffffd9),
+            dropdown_bg: opaque(0xffffff),
+            row_hover: opaque(0xe8e8e8),
+            chip_bg: opaque(0xd3dce8),
+            chip_partial_bg: opaque(0xe6e6e6),
+            button_bg: opaque(0xe4e4e4),
+            button_hover: opaque(0xd4d4d4),
+            primary_bg: opaque(0xbfe6cb),
+            selection: opaque(0xc7dbf7),
+            cursor: opaque(0x9fc2f0),
+            divider: opaque(0xd0d0d0),
+            tile_border: opaque(0xe0e0e0),
+            tile_border_cursor: opaque(0x1a5bb8),
+            dropdown_border: opaque(0xc4c4c4),
+            input_border: opaque(0xb0b0b0),
+            accent: opaque(0x2f6fd6),
+            text: opaque(0x1e1e1e),
+            text_hover: opaque(0x000000),
+            text_muted: opaque(0x5c5c5c),
+            text_subtle: opaque(0x5f5f5f),
+            text_dim: opaque(0x6b6b6b),
+            text_secondary: opaque(0x4d4d4d),
+            text_toggle: opaque(0x4a4a4a),
+            text_tags: opaque(0x4a5a6e),
+            placeholder: hsla(0., 0., 0.42, 1.0),
+            caret: opaque(0x1e1e1e),
+            text_selection: translucent(0x2f6fd655),
+            warning: opaque(0x9a6100),
+            warning_unread: opaque(0x8a5a00),
+            rating: opaque(0x7d5600),
+            error: opaque(0xb42318),
+            operation_label: opaque(0x2b5f8a),
+            decision_keep: opaque(0x2a7d43),
+            decision_reject: opaque(0xb3261e),
+            decision_undecided: opaque(0x6b6b6b),
+            label_red: opaque(0xc9302c),
+            label_yellow: opaque(0xc99a00),
+            label_green: opaque(0x3d8f52),
+            label_blue: opaque(0x2f6fd6),
+            label_purple: opaque(0x7a4fb0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::Rgba;
+
+    use super::*;
+
+    fn linear(channel: f32) -> f32 {
+        if channel <= 0.03928 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn luminance(color: Hsla) -> f32 {
+        let Rgba { r, g, b, .. } = Rgba::from(color);
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (light, dark) = {
+            let (la, lb) = (luminance(a), luminance(b));
+            if la > lb { (la, lb) } else { (lb, la) }
+        };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    #[test]
+    fn dark_palette_matches_the_original_literals() {
+        let p = Palette::for_mode(Mode::Dark);
+        let expected = [
+            (p.root_bg, 0x1e1e1e),
+            (p.well_bg, 0x161616),
+            (p.overlay_bg, 0x000000),
+            (p.dropdown_bg, 0x2a2a2a),
+            (p.row_hover, 0x2a2a2a),
+            (p.chip_bg, 0x34455c),
+            (p.chip_partial_bg, 0x2a2a2a),
+            (p.button_bg, 0x2d2d2d),
+            (p.button_hover, 0x3a3a3a),
+            (p.primary_bg, 0x2d6a3d),
+            (p.selection, 0x2d4f7c),
+            (p.cursor, 0x3a6199),
+            (p.divider, 0x333333),
+            (p.tile_border, 0x2a2a2a),
+            (p.tile_border_cursor, 0x9cc8ff),
+            (p.dropdown_border, 0x444444),
+            (p.input_border, 0x444444),
+            (p.accent, 0x4a86d0),
+            (p.text, 0xdddddd),
+            (p.text_hover, 0xffffff),
+            (p.text_muted, 0x999999),
+            (p.text_subtle, 0x888888),
+            (p.text_dim, 0x777777),
+            (p.text_secondary, 0xaaaaaa),
+            (p.text_toggle, 0xbbbbbb),
+            (p.text_tags, 0x9aa7b8),
+            (p.caret, 0x7fb2ff),
+            (p.warning, 0xe0a030),
+            (p.warning_unread, 0xe0a040),
+            (p.rating, 0xe0b030),
+            (p.error, 0xe06060),
+            (p.operation_label, 0x88aacc),
+            (p.decision_keep, 0x58b368),
+            (p.decision_reject, 0xd96c6c),
+            (p.decision_undecided, 0x777777),
+            (p.label_red, 0xd9534f),
+            (p.label_yellow, 0xe0b030),
+            (p.label_green, 0x58b368),
+            (p.label_blue, 0x4a86d0),
+            (p.label_purple, 0x9b6bd0),
+        ];
+        for (actual, hex) in expected {
+            assert_eq!(actual, opaque(hex), "dark colour {hex:#08x}");
+        }
+        assert_eq!(p.placeholder, hsla(0., 0., 0.6, 0.6));
+        assert_eq!(p.text_selection, translucent(0x4a86d066));
+    }
+
+    #[test]
+    fn light_and_dark_palettes_differ() {
+        assert_ne!(
+            Palette::for_mode(Mode::Light),
+            Palette::for_mode(Mode::Dark)
+        );
+        assert_ne!(
+            Palette::for_mode(Mode::Light).root_bg,
+            Palette::for_mode(Mode::Dark).root_bg
+        );
+    }
+
+    #[test]
+    fn light_text_colours_are_readable_on_light_backgrounds() {
+        let p = Palette::for_mode(Mode::Light);
+        let texts = [
+            ("text", p.text),
+            ("text_hover", p.text_hover),
+            ("text_muted", p.text_muted),
+            ("text_subtle", p.text_subtle),
+            ("text_dim", p.text_dim),
+            ("text_secondary", p.text_secondary),
+            ("text_toggle", p.text_toggle),
+            ("text_tags", p.text_tags),
+            ("warning", p.warning),
+            ("warning_unread", p.warning_unread),
+            ("rating", p.rating),
+            ("error", p.error),
+            ("operation_label", p.operation_label),
+            ("decision_keep", p.decision_keep),
+            ("decision_reject", p.decision_reject),
+            ("decision_undecided", p.decision_undecided),
+        ];
+        for (name, color) in texts {
+            for background in [p.root_bg, p.well_bg] {
+                let ratio = contrast(color, background);
+                assert!(ratio >= 4.5, "{name} contrast {ratio:.2} is below 4.5");
+            }
+        }
+    }
+}

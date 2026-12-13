@@ -1,10 +1,11 @@
-use gpui::{ClickEvent, Context, Div, Entity, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, Entity, div, prelude::*, px};
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::{Common, Decision, Label, Metadata, Rating, Row, SelectionSummary};
 
 use crate::file_list::label_dot;
 use crate::i18n::{Language, Text, fill, kind_name, label_name};
 use crate::tag_input::TagInput;
+use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
 pub fn render(
@@ -15,6 +16,7 @@ pub fn render(
     cx: &mut Context<SortieWindow>,
 ) -> impl IntoElement {
     let lang = Language::current(cx);
+    let palette = Palette::current(cx);
     let panel = div()
         .w(px(300.))
         .h_full()
@@ -23,13 +25,13 @@ pub fn render(
         .gap_2()
         .p_3()
         .border_l_1()
-        .border_color(rgb(0x333333))
+        .border_color(palette.divider)
         .text_sm();
 
     let Some(row) = focused.filter(|_| summary.count > 0) else {
         return panel.child(
             div()
-                .text_color(rgb(0x999999))
+                .text_color(palette.text_muted)
                 .child(Text::NoFileSelected.get(lang)),
         );
     };
@@ -45,18 +47,22 @@ pub fn render(
     }
     details = details
         .child(info_row(
+            palette,
             Text::Decision.get(lang),
             decision_text(summary.decision, lang),
         ))
         .child(element_row(
+            palette,
             Text::Rating.get(lang),
-            rating_element(summary.rating, lang),
+            rating_element(palette, summary.rating, lang),
         ))
         .child(element_row(
+            palette,
             Text::Label.get(lang),
-            label_element(summary.label, lang),
+            label_element(palette, summary.label, lang),
         ))
         .child(element_row(
+            palette,
             Text::Tags.get(lang),
             tag_chips(&summary, lang, cx),
         ));
@@ -64,28 +70,37 @@ pub fn render(
         let entry = &row.entry;
         details = details
             .child(info_row(
+                palette,
                 Text::Path.get(lang),
                 entry.path.display().to_string(),
             ))
             .child(info_row(
+                palette,
                 Text::Type.get(lang),
                 kind_name(entry.kind, lang).to_string(),
             ))
-            .child(info_row(Text::Size.get(lang), format_size(entry.size)))
             .child(info_row(
+                palette,
+                Text::Size.get(lang),
+                format_size(entry.size),
+            ))
+            .child(info_row(
+                palette,
                 Text::Modified.get(lang),
                 format_timestamp(entry.modified),
             ))
             .child(info_row(
+                palette,
                 Text::Created.get(lang),
                 format_timestamp(entry.created),
             ))
             .child(info_row(
+                palette,
                 Text::Dimensions.get(lang),
                 info.and_then(|m| m.dimensions)
                     .map_or("—".to_string(), |(w, h)| format!("{w} × {h} px")),
             ))
-            .children(photo_rows(info, lang));
+            .children(photo_rows(palette, info, lang));
     }
     panel.child(details).child(tag_input.clone())
 }
@@ -101,40 +116,40 @@ fn decision_text(decision: Common<Decision>, language: Language) -> String {
     }
 }
 
-fn rating_element(rating: Common<Rating>, language: Language) -> Div {
+fn rating_element(palette: Palette, rating: Common<Rating>, language: Language) -> Div {
     match rating {
         Common::Same(rating) if rating.stars() > 0 => {
             let stars = usize::from(rating.stars());
             let empty = usize::from(Rating::MAX) - stars;
-            div().text_color(rgb(0xe0b030)).child(format!(
+            div().text_color(palette.rating).child(format!(
                 "{}{}",
                 "★".repeat(stars),
                 "☆".repeat(empty)
             ))
         }
         Common::Mixed => div()
-            .text_color(rgb(0x999999))
+            .text_color(palette.text_muted)
             .child(Text::Mixed.get(language)),
         _ => div()
-            .text_color(rgb(0x999999))
+            .text_color(palette.text_muted)
             .child(Text::NoneLabel.get(language)),
     }
 }
 
-fn label_element(label: Common<Label>, language: Language) -> Div {
+fn label_element(palette: Palette, label: Common<Label>, language: Language) -> Div {
     match label {
         Common::Same(label) if label != Label::None => div()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(label_dot(label))
+            .child(label_dot(label, palette))
             .child(label_name(label, language)),
         Common::Mixed => div()
-            .text_color(rgb(0x999999))
+            .text_color(palette.text_muted)
             .child(Text::Mixed.get(language)),
         _ => div()
-            .text_color(rgb(0x999999))
+            .text_color(palette.text_muted)
             .child(Text::NoneLabel.get(language)),
     }
 }
@@ -144,11 +159,12 @@ fn tag_chips(
     language: Language,
     cx: &mut Context<SortieWindow>,
 ) -> Div {
+    let palette = Palette::current(cx);
     let chips = div().flex().flex_row().flex_wrap().gap_1();
     if summary.common_tags.is_empty() && summary.partial_tags.is_empty() {
         return chips.child(
             div()
-                .text_color(rgb(0x999999))
+                .text_color(palette.text_muted)
                 .child(Text::NoneLabel.get(language)),
         );
     }
@@ -164,8 +180,16 @@ fn tag_chips(
             .gap_1()
             .px_2()
             .rounded_sm()
-            .bg(rgb(if some { 0x2a2a2a } else { 0x34455c }))
-            .text_color(rgb(if some { 0x999999 } else { 0xdddddd }))
+            .bg(if some {
+                palette.chip_partial_bg
+            } else {
+                palette.chip_bg
+            })
+            .text_color(if some {
+                palette.text_muted
+            } else {
+                palette.text
+            })
             .child(if some {
                 fill(Text::SomeTag.get(language), &[("name", name.as_str())])
             } else {
@@ -175,7 +199,7 @@ fn tag_chips(
                 div()
                     .id(format!("remove-tag-{some}-{name}"))
                     .cursor_pointer()
-                    .hover(|x| x.text_color(rgb(0xffffff)))
+                    .hover(|x| x.text_color(palette.text_hover))
                     .child("×")
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.remove_tag(&to_remove, cx);
@@ -184,7 +208,7 @@ fn tag_chips(
     }))
 }
 
-fn photo_rows(info: Option<&Metadata>, language: Language) -> Vec<Div> {
+fn photo_rows(palette: Palette, info: Option<&Metadata>, language: Language) -> Vec<Div> {
     let Some(meta) = info else {
         return Vec::new();
     };
@@ -199,14 +223,15 @@ fn photo_rows(info: Option<&Metadata>, language: Language) -> Vec<Div> {
     ];
     for (label, value) in text_fields {
         if let Some(value) = value {
-            rows.push(info_row(label, value.clone()));
+            rows.push(info_row(palette, label, value.clone()));
         }
     }
     if let Some(iso) = meta.iso {
-        rows.push(info_row(Text::Iso.get(language), iso.to_string()));
+        rows.push(info_row(palette, Text::Iso.get(language), iso.to_string()));
     }
     if let Some((latitude, longitude)) = meta.gps {
         rows.push(info_row(
+            palette,
             Text::Gps.get(language),
             format!("{latitude:.5}, {longitude:.5}"),
         ));
@@ -214,14 +239,14 @@ fn photo_rows(info: Option<&Metadata>, language: Language) -> Vec<Div> {
     rows
 }
 
-fn info_row(label: &'static str, value: String) -> Div {
-    element_row(label, div().child(value))
+fn info_row(palette: Palette, label: &'static str, value: String) -> Div {
+    element_row(palette, label, div().child(value))
 }
 
-fn element_row(label: &'static str, value: Div) -> Div {
+fn element_row(palette: Palette, label: &'static str, value: Div) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_color(rgb(0x888888)).child(label))
+        .child(div().text_color(palette.text_subtle).child(label))
         .child(value)
 }

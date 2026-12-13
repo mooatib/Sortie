@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, Render, RenderImage, ScrollEvent, Window, canvas, div, img, point, prelude::*, px, rgb,
+    Point, Render, RenderImage, ScrollEvent, Window, canvas, div, img, point, prelude::*, px,
 };
 use image::Frame;
 use sortie_core::FileEntry;
@@ -12,6 +12,7 @@ use sortie_core::preview::cache::DEFAULT_BUDGET;
 use sortie_core::preview::{PreviewCache, decode, is_supported};
 
 use crate::i18n::{Language, Text};
+use crate::theme::Palette;
 
 const MIN_ZOOM: f32 = 0.02;
 
@@ -20,8 +21,6 @@ const MAX_ZOOM: f32 = 16.0;
 const ZOOM_STEP: f32 = 1.25;
 
 const LINE_HEIGHT: f32 = 20.0;
-
-const BACKGROUND: u32 = 0x161616;
 
 #[derive(Clone)]
 struct Shown {
@@ -296,6 +295,7 @@ impl ViewerView {
 impl Render for ViewerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let palette = Palette::current(cx);
         let measure = canvas(
             move |bounds, _window, cx| {
                 entity.update(cx, |viewer, cx| viewer.record_panel(bounds, cx));
@@ -322,8 +322,8 @@ impl Render for ViewerView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(0x999999))
+            .bg(palette.well_bg)
+            .text_color(palette.text_muted)
             .on_scroll(cx.listener(Self::handle_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))

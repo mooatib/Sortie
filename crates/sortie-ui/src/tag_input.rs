@@ -5,10 +5,11 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, hsla, point, prelude::*, px, relative, rgb, rgba, size,
+    actions, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::i18n::{Language, Text};
+use crate::theme::Palette;
 
 actions!(
     tag_input,
@@ -577,6 +578,7 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let language = Language::current(cx);
+        let palette = Palette::current(cx);
         let placeholder = Text::AddTagPlaceholder.get(language);
         let input = self.input.read(cx);
         let content = input.content.clone();
@@ -585,7 +587,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (SharedString::from(placeholder), hsla(0., 0., 0.6, 0.6))
+            (SharedString::from(placeholder), palette.placeholder)
         } else {
             (content, style.color)
         };
@@ -639,7 +641,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(0x7fb2ff),
+                    palette.caret,
                 )),
             )
         } else {
@@ -655,7 +657,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x4a86d066),
+                    palette.text_selection,
                 )),
                 None,
             )
@@ -714,6 +716,7 @@ impl Element for TextElement {
 
 impl Render for TagInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let focused = self.focus_handle.is_focused(window);
         let dropdown = (focused && !self.suggestions.is_empty()).then(|| {
             div()
@@ -724,9 +727,9 @@ impl Render for TagInput {
                 .mb_1()
                 .flex()
                 .flex_col()
-                .bg(rgb(0x2a2a2a))
+                .bg(palette.dropdown_bg)
                 .border_1()
-                .border_color(rgb(0x444444))
+                .border_color(palette.dropdown_border)
                 .children(self.suggestions.iter().enumerate().map(|(ix, name)| {
                     let chosen = name.clone();
                     div()
@@ -734,8 +737,10 @@ impl Render for TagInput {
                         .px_2()
                         .py_1()
                         .cursor_pointer()
-                        .when(self.highlight == Some(ix), |item| item.bg(rgb(0x2d4f7c)))
-                        .hover(|item| item.bg(rgb(0x3a3a3a)))
+                        .when(self.highlight == Some(ix), |item| {
+                            item.bg(palette.selection)
+                        })
+                        .hover(|item| item.bg(palette.button_hover))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, window, cx| {
@@ -778,12 +783,12 @@ impl Render for TagInput {
                     .w_full()
                     .px_2()
                     .py_1()
-                    .bg(rgb(0x161616))
+                    .bg(palette.well_bg)
                     .border_1()
                     .border_color(if focused {
-                        rgb(0x4a86d0)
+                        palette.accent
                     } else {
-                        rgb(0x444444)
+                        palette.input_border
                     })
                     .child(TextElement { input: cx.entity() }),
             )

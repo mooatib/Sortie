@@ -6,6 +6,7 @@ mod process_panel;
 mod right_panel;
 mod shortcut_help;
 mod tag_input;
+mod theme;
 mod viewer;
 mod workspace;
 
