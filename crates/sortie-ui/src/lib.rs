@@ -3,6 +3,7 @@ mod file_list;
 mod left_panel;
 mod process_panel;
 mod right_panel;
+mod shortcut_help;
 mod tag_input;
 mod viewer;
 mod workspace;
@@ -30,12 +31,16 @@ macro_rules! mod_key {
     };
 }
 
-const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel";
+const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp";
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, Some("SortieWindow")),
+        KeyBinding::new(
+            OPEN_FOLDER_KEY,
+            OpenFolder,
+            Some("SortieWindow && !ShortcutHelp"),
+        ),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
@@ -67,6 +72,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
+        KeyBinding::new("?", ToggleShortcutHelp, context),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new("?", CloseShortcutHelp, Some(shortcut_help::KEY_CONTEXT)),
+        KeyBinding::new(
+            "escape",
+            CloseShortcutHelp,
+            Some(shortcut_help::KEY_CONTEXT),
+        ),
     ]);
     cx.bind_keys([KeyBinding::new(
         "escape",
