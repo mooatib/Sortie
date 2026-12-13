@@ -163,23 +163,23 @@ impl Palette {
             accent: opaque(0x2f6fd6),
             text: opaque(0x1e1e1e),
             text_hover: opaque(0x000000),
-            text_muted: opaque(0x5c5c5c),
-            text_subtle: opaque(0x5f5f5f),
-            text_dim: opaque(0x6b6b6b),
+            text_muted: opaque(0x4e4e4e),
+            text_subtle: opaque(0x4e4e4e),
+            text_dim: opaque(0x4e4e4e),
             text_secondary: opaque(0x4d4d4d),
             text_toggle: opaque(0x4a4a4a),
-            text_tags: opaque(0x4a5a6e),
+            text_tags: opaque(0x414f61),
             placeholder: hsla(0., 0., 0.42, 1.0),
             caret: opaque(0x1e1e1e),
             text_selection: translucent(0x2f6fd655),
-            warning: opaque(0x9a6100),
-            warning_unread: opaque(0x8a5a00),
-            rating: opaque(0x7d5600),
-            error: opaque(0xb42318),
-            operation_label: opaque(0x2b5f8a),
-            decision_keep: opaque(0x2a7d43),
-            decision_reject: opaque(0xb3261e),
-            decision_undecided: opaque(0x6b6b6b),
+            warning: opaque(0x6e4600),
+            warning_unread: opaque(0x6c4600),
+            rating: opaque(0x694800),
+            error: opaque(0x981e14),
+            operation_label: opaque(0x255176),
+            decision_keep: opaque(0x1e5930),
+            decision_reject: opaque(0x962019),
+            decision_undecided: opaque(0x4e4e4e),
             label_red: opaque(0xc9302c),
             label_yellow: opaque(0xc99a00),
             label_green: opaque(0x3d8f52),
@@ -318,7 +318,7 @@ mod tests {
             ("decision_undecided", p.decision_undecided),
         ];
         for (name, color) in texts {
-            for background in [p.root_bg, p.well_bg] {
+            for background in [p.root_bg, p.well_bg, p.selection, p.cursor, p.chip_bg] {
                 let ratio = contrast(color, background);
                 assert!(ratio >= 4.5, "{name} contrast {ratio:.2} is below 4.5");
             }
