@@ -95,6 +95,7 @@ pub fn overlay(focus: &FocusHandle) -> impl IntoElement {
     });
     div()
         .id("shortcut-help")
+        .overflow_y_scroll()
         .key_context(KEY_CONTEXT)
         .track_focus(focus)
         .absolute()

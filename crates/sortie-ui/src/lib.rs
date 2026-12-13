@@ -36,7 +36,11 @@ const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !Sho
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new(OPEN_FOLDER_KEY, OpenFolder, Some("SortieWindow")),
+        KeyBinding::new(
+            OPEN_FOLDER_KEY,
+            OpenFolder,
+            Some("SortieWindow && !ShortcutHelp"),
+        ),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
