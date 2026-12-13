@@ -530,7 +530,11 @@ impl FileListView {
                             .child(row.entry.name_lossy().into_owned()),
                     )
                     .child(div().w(px(90.)).child(format_size(row.entry.size)))
-                    .child(div().w(px(70.)).child(row.entry.kind.label()))
+                    .child(
+                        div()
+                            .w(px(70.))
+                            .child(crate::i18n::kind_name(row.entry.kind, language)),
+                    )
                     .child(
                         div()
                             .w(px(DECISION_WIDTH))
