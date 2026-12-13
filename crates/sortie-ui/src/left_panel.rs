@@ -2,9 +2,11 @@ use gpui::{ClickEvent, Context, Div, ElementId, Stateful, div, prelude::*, px, r
 use sortie_core::format::format_size;
 use sortie_core::{Decision, Filter, Label, Rating};
 
+use crate::i18n::{Language, Text, fill, label_name, plural};
 use crate::workspace::SortieWindow;
 
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoElement {
+    let lang = Language::current(cx);
     let list = view.list().read(cx);
     let counters = list.session().counters();
     let total_size: u64 = list.session().rows().iter().map(|r| r.entry.size).sum();
@@ -14,15 +16,15 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
 
     let folder_label = match view.folder() {
         Some(folder) => folder.display().to_string(),
-        None => "No folder open".to_string(),
+        None => Text::NoFolderOpen.get(lang).to_string(),
     };
     let status = if view.scanning() {
-        "Scanning…".to_string()
+        Text::Scanning.get(lang).to_string()
     } else {
         let count = counters.total;
         format!(
             "{count} {}, {}",
-            plural(count, "file", "files"),
+            plural(count, Text::FileOne, Text::FileMany, lang),
             format_size(total_size)
         )
     };
@@ -36,15 +38,17 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         .p_3()
         .border_r_1()
         .border_color(rgb(0x333333))
-        .child(button("open-folder", "Open folder…").on_click(cx.listener(
-            |this, _: &ClickEvent, window, cx| {
-                this.open_folder(window, cx);
-            },
-        )))
+        .child(
+            button("open-folder", Text::OpenFolderButton.get(lang)).on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| {
+                    this.open_folder(window, cx);
+                },
+            )),
+        )
         .child(
             button(
                 "toggle-subfolders",
-                checkbox_label(view.include_subfolders()),
+                checkbox_label(view.include_subfolders(), lang),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.toggle_subfolders(cx);
@@ -63,23 +67,54 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
                 .flex_col()
                 .gap_1()
                 .text_sm()
-                .child(format!("Keep: {}", counters.kept))
-                .child(format!("Reject: {}", counters.rejected))
-                .child(format!("Undecided: {}", counters.undecided)),
+                .child(fill(
+                    Text::KeptCount.get(lang),
+                    &[("count", &counters.kept.to_string())],
+                ))
+                .child(fill(
+                    Text::RejectedCount.get(lang),
+                    &[("count", &counters.rejected.to_string())],
+                ))
+                .child(fill(
+                    Text::UndecidedCount.get(lang),
+                    &[("count", &counters.undecided.to_string())],
+                )),
         )
-        .child(filter_section(&filter, &tags, shown, counters.total, cx))
+        .child(filter_section(
+            &filter,
+            &tags,
+            shown,
+            counters.total,
+            lang,
+            cx,
+        ))
         .when(view.error_count() > 0, |panel| {
-            panel.child(div().text_sm().text_color(rgb(0xe0a040)).child(format!(
-                "{} {} could not be read",
-                view.error_count(),
-                plural(view.error_count(), "item", "items")
+            panel.child(div().text_sm().text_color(rgb(0xe0a040)).child(fill(
+                Text::UnreadItems.get(lang),
+                &[
+                    ("count", &view.error_count().to_string()),
+                    (
+                        "item",
+                        plural(view.error_count(), Text::ItemOne, Text::ItemMany, lang),
+                    ),
+                ],
             )))
         })
         .when(view.skipped_symlinks() > 0, |panel| {
-            panel.child(div().text_sm().text_color(rgb(0x999999)).child(format!(
-                "{} {} skipped",
-                view.skipped_symlinks(),
-                plural(view.skipped_symlinks(), "symlink", "symlinks")
+            panel.child(div().text_sm().text_color(rgb(0x999999)).child(fill(
+                Text::SkippedSymlinks.get(lang),
+                &[
+                    ("count", &view.skipped_symlinks().to_string()),
+                    (
+                        "symlink",
+                        plural(
+                            view.skipped_symlinks(),
+                            Text::SymlinkOne,
+                            Text::SymlinkMany,
+                            lang,
+                        ),
+                    ),
+                ],
             )))
         })
         .when_some(view.notice(), |panel, notice| {
@@ -92,10 +127,6 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
         })
 }
 
-fn plural<'a>(count: usize, singular: &'a str, many: &'a str) -> &'a str {
-    if count == 1 { singular } else { many }
-}
-
 const MAX_TAG_CHOICES: usize = 8;
 
 fn filter_section(
@@ -103,21 +134,26 @@ fn filter_section(
     tags: &[String],
     shown: usize,
     total: usize,
+    lang: Language,
     cx: &mut Context<SortieWindow>,
 ) -> Div {
-    let mut section = div().flex().flex_col().gap_1().child(heading("Filter"));
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(heading(Text::Filter.get(lang)));
 
     let mut decisions = row_box().child(choice(
         ("filter-decision", 0),
-        "All",
+        Text::FilterAll.get(lang),
         filter.decision.is_none(),
         filter.clone().with_decision(None),
         cx,
     ));
     for (ix, (label, decision)) in [
-        ("Keep", Decision::Keep),
-        ("Reject", Decision::Reject),
-        ("Undecided", Decision::Undecided),
+        (Text::DecisionKeep.get(lang), Decision::Keep),
+        (Text::DecisionReject.get(lang), Decision::Reject),
+        (Text::DecisionUndecided.get(lang), Decision::Undecided),
     ]
     .into_iter()
     .enumerate()
@@ -132,11 +168,11 @@ fn filter_section(
     }
     section = section.child(decisions);
 
-    let mut ratings = row_box().child(small_label("Rating"));
+    let mut ratings = row_box().child(small_label(Text::Rating.get(lang)));
     for stars in 0..=Rating::MAX {
         let rating = Rating::new(stars).unwrap_or_default();
         let text = if stars == 0 {
-            "Any".to_string()
+            Text::FilterAny.get(lang).to_string()
         } else {
             format!("{stars}+")
         };
@@ -150,23 +186,24 @@ fn filter_section(
     }
     section = section.child(ratings);
 
-    let mut labels = row_box().child(small_label("Label")).child(choice(
-        ("filter-label", 0),
-        "Any",
-        filter.label.is_none(),
-        filter.clone().with_label(None),
-        cx,
-    ));
+    let mut labels = row_box()
+        .child(small_label(Text::Label.get(lang)))
+        .child(choice(
+            ("filter-label", 0),
+            Text::FilterAny.get(lang),
+            filter.label.is_none(),
+            filter.clone().with_label(None),
+            cx,
+        ));
     for (ix, label) in std::iter::once(Label::None)
         .chain(Label::COLOURS)
         .enumerate()
     {
+        let name = label_name(label, lang);
         let text = if label == Label::None {
-            "None"
+            name
         } else {
-            label
-                .name()
-                .get(..label.name().chars().next().map_or(0, char::len_utf8))
+            name.get(..name.chars().next().map_or(0, char::len_utf8))
                 .unwrap_or("")
         };
         labels = labels.child(choice(
@@ -179,13 +216,15 @@ fn filter_section(
     }
     section = section.child(labels);
 
-    let mut tag_row = row_box().child(small_label("Tag")).child(choice(
-        ("filter-tag", 0),
-        "Any",
-        filter.tag.is_none(),
-        filter.clone().with_tag(None),
-        cx,
-    ));
+    let mut tag_row = row_box()
+        .child(small_label(Text::Tag.get(lang)))
+        .child(choice(
+            ("filter-tag", 0),
+            Text::FilterAny.get(lang),
+            filter.tag.is_none(),
+            filter.clone().with_tag(None),
+            cx,
+        ));
     let active_key = filter.tag.as_deref().map(sortie_core::tags::tag_key);
     let is_active_name = |name: &str| {
         active_key
@@ -217,14 +256,12 @@ fn filter_section(
 
     if filter.is_active() {
         section = section
+            .child(div().text_sm().text_color(rgb(0x999999)).child(fill(
+                Text::FilesShown.get(lang),
+                &[("shown", &shown.to_string()), ("total", &total.to_string())],
+            )))
             .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0x999999))
-                    .child(format!("{shown} of {total} files")),
-            )
-            .child(
-                button("filter-clear", "Clear filters").on_click(cx.listener(
+                button("filter-clear", Text::ClearFilters.get(lang)).on_click(cx.listener(
                     |this, _: &ClickEvent, _window, cx| {
                         this.set_filter(Filter::default(), cx);
                     },
@@ -270,9 +307,9 @@ fn choice(
         }))
 }
 
-fn checkbox_label(checked: bool) -> String {
+fn checkbox_label(checked: bool, language: Language) -> String {
     let mark = if checked { "x" } else { " " };
-    format!("[{mark}] Include subfolders")
+    format!("[{mark}] {}", Text::IncludeSubfolders.get(language))
 }
 
 fn button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {

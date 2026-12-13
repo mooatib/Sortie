@@ -11,6 +11,8 @@ use sortie_core::FileEntry;
 use sortie_core::preview::cache::DEFAULT_BUDGET;
 use sortie_core::preview::{PreviewCache, decode, is_supported};
 
+use crate::i18n::{Language, Text};
+
 const MIN_ZOOM: f32 = 0.02;
 
 const MAX_ZOOM: f32 = 16.0;
@@ -136,11 +138,12 @@ impl ViewerView {
     ) {
         let path = entry.path.clone();
         let stamp = stamp_of(&entry);
+        let language = Language::current(cx);
         self.in_flight.insert(path.clone());
         cx.spawn_in(window, async move |this, cx| {
             let task_path = path.clone();
             let result = cx
-                .background_spawn(async move { load_for_display(&task_path, stamp) })
+                .background_spawn(async move { load_for_display(&task_path, stamp, language) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.finish_decode(path, generation, result, window, cx)
@@ -302,6 +305,7 @@ impl Render for ViewerView {
         .absolute()
         .size_full();
 
+        let lang = Language::current(cx);
         let body = match (&self.status, &self.current) {
             (Status::Ready, Some(shown)) => self.image_element(shown, window),
             (status, _) => div()
@@ -309,7 +313,7 @@ impl Render for ViewerView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(status_text(status))
+                .child(status_text(status, lang))
                 .into_any_element(),
         };
 
@@ -328,11 +332,11 @@ impl Render for ViewerView {
     }
 }
 
-fn status_text(status: &Status) -> String {
+fn status_text(status: &Status, language: Language) -> String {
     match status {
-        Status::Empty => "No file selected".to_string(),
-        Status::Loading => "Loading…".to_string(),
-        Status::NoPreview => "No preview".to_string(),
+        Status::Empty => Text::NoFileSelected.get(language).to_string(),
+        Status::Loading => Text::Loading.get(language).to_string(),
+        Status::NoPreview => Text::NoPreview.get(language).to_string(),
         Status::Failed(message) => message.clone(),
         Status::Ready => String::new(),
     }
@@ -362,7 +366,11 @@ fn fit_zoom(panel: (f32, f32), actual: (f32, f32)) -> f32 {
     (panel_width / width).min(panel_height / height).min(1.0)
 }
 
-fn load_for_display(path: &Path, stamp: (u64, i64)) -> Result<(Shown, usize), String> {
+fn load_for_display(
+    path: &Path,
+    stamp: (u64, i64),
+    language: Language,
+) -> Result<(Shown, usize), String> {
     let pixels = decode(path).map_err(|error| error.to_string())?;
     let (width, height) = (pixels.width, pixels.height);
     let bytes = pixels.rgba.len();
@@ -371,7 +379,7 @@ fn load_for_display(path: &Path, stamp: (u64, i64)) -> Result<(Shown, usize), St
         pixel.swap(0, 2);
     }
     let buffer = image::RgbaImage::from_raw(width, height, rgba)
-        .ok_or_else(|| "decoded pixels do not match the image size".to_string())?;
+        .ok_or_else(|| Text::PixelMismatch.get(language).to_string())?;
     let render = RenderImage::new([Frame::new(buffer)]);
     let shown = Shown {
         image: Arc::new(render),

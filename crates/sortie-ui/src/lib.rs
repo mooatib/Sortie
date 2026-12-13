@@ -1,5 +1,6 @@
 mod actions;
 mod file_list;
+mod i18n;
 mod left_panel;
 mod process_panel;
 mod right_panel;
@@ -11,6 +12,7 @@ mod workspace;
 use gpui::{App, KeyBinding};
 
 pub use actions::*;
+pub use i18n::Language;
 pub use workspace::SortieWindow;
 
 #[cfg(target_os = "macos")]

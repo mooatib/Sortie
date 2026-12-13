@@ -21,6 +21,7 @@ use crate::actions::{
     ToggleShortcutHelp, ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
+use crate::i18n::{Language, Text, fill};
 use crate::process_panel::{CloseRequested, ProcessPanel};
 use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
@@ -97,7 +98,7 @@ impl SortieWindow {
 
         let notice = match db_path {
             Some(_) => None,
-            None => Some("No data folder found: decisions will not be saved.".to_string()),
+            None => Some(Text::NoDataFolder.get(Language::current(cx)).to_string()),
         };
         let list = cx.new(|_cx| FileListView::new(thumbnail_dir));
         let viewer = cx.new(|_cx| ViewerView::new());
@@ -242,11 +243,12 @@ impl SortieWindow {
             return;
         }
         self.picker_open = true;
+        let language = Language::current(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open folder".into()),
+            prompt: Some(Text::OpenFolder.get(language).into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = picked.await;
@@ -255,7 +257,10 @@ impl SortieWindow {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None,
                 Ok(Err(err)) => {
-                    let message = format!("Could not open the folder picker: {err}");
+                    let message = fill(
+                        Text::FolderPickerFailed.get(language),
+                        &[("error", &err.to_string())],
+                    );
                     let _ = this.update(cx, |this, cx| this.show_notice(message, cx));
                     return;
                 }
@@ -311,7 +316,11 @@ impl SortieWindow {
         let name = match normalize_tag(text) {
             Ok(name) => name,
             Err(error) => {
-                self.show_notice(format!("Tag not added: {error}"), cx);
+                let message = fill(
+                    Text::TagNotAdded.get(Language::current(cx)),
+                    &[("error", &error.to_string())],
+                );
+                self.show_notice(message, cx);
                 return;
             }
         };
@@ -374,6 +383,7 @@ impl SortieWindow {
         });
         cx.notify();
 
+        let language = Language::current(cx);
         cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
@@ -394,9 +404,19 @@ impl SortieWindow {
                         errors: result.errors.len(),
                         skipped_symlinks: result.skipped_symlinks,
                         notice: save_error
-                            .map(|e| format!("Could not save earlier decisions: {e}"))
+                            .map(|e| {
+                                fill(
+                                    Text::SaveEarlierFailed.get(language),
+                                    &[("error", e.as_str())],
+                                )
+                            })
                             .or_else(|| {
-                                load_error.map(|e| format!("Decisions could not be loaded: {e}"))
+                                load_error.map(|e| {
+                                    fill(
+                                        Text::DecisionsNotLoaded.get(language),
+                                        &[("error", &e.to_string())],
+                                    )
+                                })
                             }),
                     }
                 })
@@ -472,12 +492,17 @@ impl SortieWindow {
     }
 
     fn finish_save(&mut self, save: Task<SaveResult>, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
         cx.spawn(async move |this, cx| {
             if let Err((changes, message)) = save.await {
                 let _ = this.update(cx, |this, cx| {
                     this.list
                         .update(cx, |list, _| list.restore_pending(changes));
-                    this.show_notice(format!("Could not save changes: {message}"), cx);
+                    let notice = fill(
+                        Text::SaveChangesFailed.get(language),
+                        &[("error", message.as_str())],
+                    );
+                    this.show_notice(notice, cx);
                 });
             }
         })
@@ -533,6 +558,7 @@ fn save_changes(
 
 impl Render for SortieWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = Language::current(cx);
         let (selected, summary) = {
             let list = self.list.read(cx);
             (list.selected().cloned(), list.selection_summary())
@@ -691,7 +717,7 @@ impl Render for SortieWindow {
             ))
             .children(self.process.clone())
             .when(self.shortcut_help, |root| {
-                root.child(shortcut_help::overlay(&self.shortcut_help_focus))
+                root.child(shortcut_help::overlay(&self.shortcut_help_focus, language))
             })
     }
 }

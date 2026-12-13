@@ -8,6 +8,8 @@ use gpui::{
     actions, div, fill, hsla, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
+use crate::i18n::{Language, Text};
+
 actions!(
     tag_input,
     [
@@ -540,8 +542,6 @@ struct PrepaintState {
     selection: Option<PaintQuad>,
 }
 
-const PLACEHOLDER: &str = "Add tag…";
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -576,6 +576,8 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let language = Language::current(cx);
+        let placeholder = Text::AddTagPlaceholder.get(language);
         let input = self.input.read(cx);
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
@@ -583,7 +585,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (SharedString::from(PLACEHOLDER), hsla(0., 0., 0.6, 0.6))
+            (SharedString::from(placeholder), hsla(0., 0., 0.6, 0.6))
         } else {
             (content, style.color)
         };

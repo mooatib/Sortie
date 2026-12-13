@@ -1,0 +1,902 @@
+use gpui::{App, Global};
+use sortie_core::{FileKind, Label};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    En,
+    Fr,
+}
+
+impl Global for Language {}
+
+impl Language {
+    pub fn from_locale(locale: &str) -> Self {
+        match locale.get(..2) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("fr") => Self::Fr,
+            _ => Self::En,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+            .map_or(Self::En, |locale| Self::from_locale(&locale))
+    }
+
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or(Self::En)
+    }
+}
+
+fn pick(language: Language, en: &'static str, fr: &'static str) -> &'static str {
+    match language {
+        Language::En => en,
+        Language::Fr => fr,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    NoFileSelected,
+    FilesSelected,
+    Decision,
+    Rating,
+    Label,
+    Tags,
+    Tag,
+    Path,
+    Type,
+    Size,
+    Modified,
+    ModifiedUtc,
+    Created,
+    Dimensions,
+    DecisionKeep,
+    DecisionReject,
+    DecisionUndecided,
+    Mixed,
+    NoneLabel,
+    FilterAll,
+    FilterAny,
+    FileOne,
+    FileMany,
+    ItemOne,
+    ItemMany,
+    SymlinkOne,
+    SymlinkMany,
+    Name,
+    Camera,
+    Lens,
+    Exposure,
+    Aperture,
+    FocalLength,
+    Captured,
+    Iso,
+    Gps,
+    LabelRed,
+    LabelYellow,
+    LabelGreen,
+    LabelBlue,
+    LabelPurple,
+    SomeTag,
+    NoFolderOpen,
+    Scanning,
+    OpenFolderButton,
+    OpenFolder,
+    KeptCount,
+    RejectedCount,
+    UndecidedCount,
+    UnreadItems,
+    SkippedSymlinks,
+    Filter,
+    ClearFilters,
+    IncludeSubfolders,
+    FilesShown,
+    FolderPickerFailed,
+    TagNotAdded,
+    SaveEarlierFailed,
+    DecisionsNotLoaded,
+    SaveChangesFailed,
+    NoDataFolder,
+    ViewGrid,
+    ViewList,
+    Loading,
+    NoPreview,
+    PixelMismatch,
+    AddTagPlaceholder,
+    KindImage,
+    KindRaw,
+    KindVideo,
+    KindOther,
+    ShortcutsTitle,
+    ShortcutsClose,
+    SectionBrowse,
+    SectionView,
+    SectionDecide,
+    SectionGeneral,
+    DescUpDown,
+    DescLeftRight,
+    DescShiftUpDown,
+    DescShiftLeftRight,
+    DescSelectAll,
+    DescGrid,
+    DescOpen,
+    DescZoomActual,
+    DescFit,
+    DescZoomIn,
+    DescZoomOut,
+    DescKeep,
+    DescReject,
+    DescUndecided,
+    DescRating,
+    DescLabels,
+    DescPurple,
+    DescClearLabel,
+    DescFocusTag,
+    DescEnter,
+    DescHomeEnd,
+    DescBackspace,
+    DescClipboard,
+    DescProcess,
+    DescHelp,
+    DescEscape,
+    ProcessTitle,
+    PresetDateTag,
+    PresetDate,
+    PresetYmd,
+    PresetNone,
+    ChooseTargetPrompt,
+    RunButton,
+    CancelButton,
+    UndoLastRun,
+    RunNumber,
+    NoDataFolderRun,
+    FilesMoved,
+    PlanRan,
+    RunProgress,
+    VerbCopying,
+    VerbMoving,
+    Starting,
+    PastCopiedOne,
+    PastCopiedMany,
+    PastMovedOne,
+    PastMovedMany,
+    WrittenOne,
+    WrittenMany,
+    FailedWord,
+    Cancelled,
+    RunFailed,
+    UndoingNow,
+    UndoDone,
+    UndoneOne,
+    UndoneMany,
+    UndoFailed,
+    OutputLabel,
+    Copy,
+    Move,
+    OrganizeInPlace,
+    RejectedLabel,
+    MoveRejected,
+    WriteSidecars,
+    InsideFolder,
+    NoFolderChosen,
+    Target,
+    ChooseFolder,
+    Folders,
+    ExampleBase,
+    ExamplePath,
+    PresetNote,
+    MoreCount,
+    PlanningNow,
+    ReadingDates,
+    ChooseTargetPlan,
+    ToCopy,
+    ToMove,
+    NothingToDo,
+    FoldersToCreate,
+    RenamedClash,
+    SidecarOne,
+    SidecarMany,
+    SidecarsToWrite,
+    SkippedCount,
+    SkippedHeading,
+    Renamed,
+    CloseEsc,
+    ProcessSummary,
+    CannotCreate,
+    RunStoppedUnexpectedly,
+}
+
+impl Text {
+    pub fn get(self, language: Language) -> &'static str {
+        match self {
+            Self::NoFileSelected => pick(language, "No file selected", "Aucun fichier sélectionné"),
+            Self::FilesSelected => pick(
+                language,
+                "{count} files selected",
+                "{count} fichiers sélectionnés",
+            ),
+            Self::Decision => pick(language, "Decision", "Décision"),
+            Self::Rating => pick(language, "Rating", "Note"),
+            Self::Label => pick(language, "Label", "Étiquette"),
+            Self::Tags => pick(language, "Tags", "Tags"),
+            Self::Tag => pick(language, "Tag", "Tag"),
+            Self::Path => pick(language, "Path", "Chemin"),
+            Self::Type => pick(language, "Type", "Type"),
+            Self::Size => pick(language, "Size", "Taille"),
+            Self::Modified => pick(language, "Modified", "Modifié"),
+            Self::ModifiedUtc => pick(language, "Modified (UTC)", "Modifié (UTC)"),
+            Self::Created => pick(language, "Created", "Créé"),
+            Self::Dimensions => pick(language, "Dimensions", "Dimensions"),
+            Self::DecisionKeep => pick(language, "Keep", "Garder"),
+            Self::DecisionReject => pick(language, "Reject", "Rejeter"),
+            Self::DecisionUndecided => pick(language, "Undecided", "Non décidé"),
+            Self::Mixed => pick(language, "mixed", "mixte"),
+            Self::NoneLabel => pick(language, "None", "Aucun"),
+            Self::FilterAll => pick(language, "All", "Tous"),
+            Self::FilterAny => pick(language, "Any", "Peu importe"),
+            Self::FileOne => pick(language, "file", "fichier"),
+            Self::FileMany => pick(language, "files", "fichiers"),
+            Self::ItemOne => pick(language, "item", "élément"),
+            Self::ItemMany => pick(language, "items", "éléments"),
+            Self::SymlinkOne => pick(language, "symlink", "lien symbolique"),
+            Self::SymlinkMany => pick(language, "symlinks", "liens symboliques"),
+            Self::Name => pick(language, "Name", "Nom"),
+            Self::Camera => pick(language, "Camera", "Appareil"),
+            Self::Lens => pick(language, "Lens", "Objectif"),
+            Self::Exposure => pick(language, "Exposure", "Exposition"),
+            Self::Aperture => pick(language, "Aperture", "Ouverture"),
+            Self::FocalLength => pick(language, "Focal length", "Focale"),
+            Self::Captured => pick(language, "Captured", "Pris le"),
+            Self::Iso => pick(language, "ISO", "ISO"),
+            Self::Gps => pick(language, "GPS", "GPS"),
+            Self::LabelRed => pick(language, "Red", "Rouge"),
+            Self::LabelYellow => pick(language, "Yellow", "Jaune"),
+            Self::LabelGreen => pick(language, "Green", "Vert"),
+            Self::LabelBlue => pick(language, "Blue", "Bleu"),
+            Self::LabelPurple => pick(language, "Purple", "Pourpre"),
+            Self::SomeTag => pick(language, "{name} (some)", "{name} (certains)"),
+            Self::NoFolderOpen => pick(language, "No folder open", "Aucun dossier ouvert"),
+            Self::Scanning => pick(language, "Scanning…", "Analyse en cours…"),
+            Self::OpenFolderButton => pick(language, "Open folder…", "Ouvrir un dossier…"),
+            Self::OpenFolder => pick(language, "Open folder", "Ouvrir un dossier"),
+            Self::KeptCount => pick(language, "Keep: {count}", "Garder : {count}"),
+            Self::RejectedCount => pick(language, "Reject: {count}", "Rejeter : {count}"),
+            Self::UndecidedCount => pick(language, "Undecided: {count}", "Non décidé : {count}"),
+            Self::UnreadItems => pick(
+                language,
+                "{count} {item} could not be read",
+                "Lecture impossible : {count} {item}",
+            ),
+            Self::SkippedSymlinks => pick(
+                language,
+                "{count} {symlink} skipped",
+                "Ignorés : {count} {symlink}",
+            ),
+            Self::Filter => pick(language, "Filter", "Filtres"),
+            Self::ClearFilters => pick(language, "Clear filters", "Effacer les filtres"),
+            Self::IncludeSubfolders => {
+                pick(language, "Include subfolders", "Inclure les sous-dossiers")
+            }
+            Self::FilesShown => pick(
+                language,
+                "{shown} of {total} files",
+                "{shown} sur {total} fichiers",
+            ),
+            Self::FolderPickerFailed => pick(
+                language,
+                "Could not open the folder picker: {error}",
+                "Impossible d'ouvrir le sélecteur de dossier : {error}",
+            ),
+            Self::TagNotAdded => pick(
+                language,
+                "Tag not added: {error}",
+                "Tag non ajouté : {error}",
+            ),
+            Self::SaveEarlierFailed => pick(
+                language,
+                "Could not save earlier decisions: {error}",
+                "Impossible d'enregistrer les décisions précédentes : {error}",
+            ),
+            Self::DecisionsNotLoaded => pick(
+                language,
+                "Decisions could not be loaded: {error}",
+                "Impossible de charger les décisions : {error}",
+            ),
+            Self::SaveChangesFailed => pick(
+                language,
+                "Could not save changes: {error}",
+                "Impossible d'enregistrer les modifications : {error}",
+            ),
+            Self::NoDataFolder => pick(
+                language,
+                "No data folder found: decisions will not be saved.",
+                "Aucun dossier de données trouvé : les décisions ne seront pas enregistrées.",
+            ),
+            Self::ViewGrid => pick(language, "Grid", "Grille"),
+            Self::ViewList => pick(language, "List", "Liste"),
+            Self::Loading => pick(language, "Loading…", "Chargement…"),
+            Self::NoPreview => pick(language, "No preview", "Aperçu indisponible"),
+            Self::PixelMismatch => pick(
+                language,
+                "decoded pixels do not match the image size",
+                "les pixels décodés ne correspondent pas à la taille de l'image",
+            ),
+            Self::AddTagPlaceholder => pick(language, "Add tag…", "Ajouter un tag…"),
+            Self::KindImage => pick(language, "Image", "Image"),
+            Self::KindRaw => pick(language, "RAW", "RAW"),
+            Self::KindVideo => pick(language, "Video", "Vidéo"),
+            Self::KindOther => pick(language, "Other", "Autre"),
+            Self::ShortcutsTitle => pick(language, "Keyboard shortcuts", "Raccourcis clavier"),
+            Self::ShortcutsClose => pick(
+                language,
+                "Press ? or Escape to close",
+                "Appuyez sur ? ou Échap pour fermer",
+            ),
+            Self::SectionBrowse => pick(language, "Browse files", "Parcourir les fichiers"),
+            Self::SectionView => pick(language, "View the image", "Afficher l'image"),
+            Self::SectionDecide => pick(language, "Decide and label", "Décider et étiqueter"),
+            Self::SectionGeneral => pick(language, "General", "Général"),
+            Self::DescUpDown => pick(
+                language,
+                "Select the file above or below. In the tag box: highlight a suggestion",
+                "Sélectionner le fichier au-dessus ou en dessous. Dans la zone de tag : surligner une suggestion",
+            ),
+            Self::DescLeftRight => pick(
+                language,
+                "Select the previous or next file. In the tag box: move the cursor",
+                "Sélectionner le fichier précédent ou suivant. Dans la zone de tag : déplacer le curseur",
+            ),
+            Self::DescShiftUpDown => pick(
+                language,
+                "Extend the file selection up or down",
+                "Étendre la sélection de fichiers vers le haut ou le bas",
+            ),
+            Self::DescShiftLeftRight => pick(
+                language,
+                "Extend the file selection. In the tag box: select text",
+                "Étendre la sélection de fichiers. Dans la zone de tag : sélectionner du texte",
+            ),
+            Self::DescSelectAll => pick(
+                language,
+                "Select all files. In the tag box: select all text",
+                "Sélectionner tous les fichiers. Dans la zone de tag : sélectionner tout le texte",
+            ),
+            Self::DescGrid => pick(
+                language,
+                "Switch between list and grid view",
+                "Basculer entre la liste et la grille",
+            ),
+            Self::DescOpen => pick(language, "Open a folder", "Ouvrir un dossier"),
+            Self::DescZoomActual => pick(
+                language,
+                "Zoom the image to actual size",
+                "Zoomer l'image à sa taille réelle",
+            ),
+            Self::DescFit => pick(
+                language,
+                "Fit the image to the panel",
+                "Ajuster l'image au panneau",
+            ),
+            Self::DescZoomIn => pick(language, "Zoom in", "Zoomer"),
+            Self::DescZoomOut => pick(language, "Zoom out", "Dézoomer"),
+            Self::DescKeep => pick(
+                language,
+                "Keep the selected files",
+                "Garder les fichiers sélectionnés",
+            ),
+            Self::DescReject => pick(
+                language,
+                "Reject the selected files",
+                "Rejeter les fichiers sélectionnés",
+            ),
+            Self::DescUndecided => pick(
+                language,
+                "Mark the selected files undecided",
+                "Marquer les fichiers sélectionnés comme non décidés",
+            ),
+            Self::DescRating => pick(
+                language,
+                "Set the rating: 0 clears it, 1 to 5 are stars",
+                "Définir la note : 0 l'efface, 1 à 5 sont des étoiles",
+            ),
+            Self::DescLabels => pick(
+                language,
+                "Set the label to red, yellow, green or blue",
+                "Définir l'étiquette en rouge, jaune, vert ou bleu",
+            ),
+            Self::DescPurple => pick(
+                language,
+                "Set the label to purple",
+                "Définir l'étiquette en pourpre",
+            ),
+            Self::DescClearLabel => pick(language, "Clear the label", "Effacer l'étiquette"),
+            Self::DescFocusTag => pick(
+                language,
+                "Focus the tag box",
+                "Placer le curseur dans la zone de tag",
+            ),
+            Self::DescEnter => pick(
+                language,
+                "Add the typed tag to the selected files",
+                "Ajouter le tag saisi aux fichiers sélectionnés",
+            ),
+            Self::DescHomeEnd => pick(
+                language,
+                "Move to the start or end of the tag text",
+                "Aller au début ou à la fin du texte du tag",
+            ),
+            Self::DescBackspace => pick(
+                language,
+                "Delete text in the tag box",
+                "Supprimer du texte dans la zone de tag",
+            ),
+            Self::DescClipboard => pick(
+                language,
+                "Paste, cut or copy in the tag box",
+                "Coller, couper ou copier dans la zone de tag",
+            ),
+            Self::DescProcess => pick(
+                language,
+                "Open the Process panel to preview the moves, then run them",
+                "Ouvrir le panneau Traitement pour prévisualiser les déplacements, puis les lancer",
+            ),
+            Self::DescHelp => pick(
+                language,
+                "Show or hide this list",
+                "Afficher ou masquer cette liste",
+            ),
+            Self::DescEscape => pick(
+                language,
+                "Close this list or the Process panel, or cancel tag entry",
+                "Fermer cette liste ou le panneau Traitement, ou annuler la saisie du tag",
+            ),
+            Self::ProcessTitle => pick(language, "Process", "Traitement"),
+            Self::PresetDateTag => {
+                pick(language, "Year / Month-Day Tag", "Année / Mois-Jour + tag")
+            }
+            Self::PresetDate => pick(language, "Year / Month-Day", "Année / Mois-Jour"),
+            Self::PresetYmd => pick(language, "Year-Month-Day", "Année-Mois-Jour"),
+            Self::PresetNone => pick(language, "No folders", "Aucun dossier"),
+            Self::ChooseTargetPrompt => pick(
+                language,
+                "Choose target folder",
+                "Choisir le dossier de destination",
+            ),
+            Self::RunButton => pick(language, "Run", "Lancer"),
+            Self::CancelButton => pick(language, "Cancel", "Annuler"),
+            Self::UndoLastRun => pick(language, "Undo last run", "Annuler la dernière exécution"),
+            Self::RunNumber => pick(language, "run #{run}", "exécution n° {run}"),
+            Self::NoDataFolderRun => pick(
+                language,
+                "No data folder found: a run cannot be journaled, so it cannot be started.",
+                "Aucun dossier de données trouvé : une exécution ne peut pas être journalisée, elle ne peut donc pas démarrer.",
+            ),
+            Self::FilesMoved => pick(
+                language,
+                "Files were moved. Reopen the folder to plan again.",
+                "Les fichiers ont été déplacés. Rouvrez le dossier pour planifier à nouveau.",
+            ),
+            Self::PlanRan => pick(
+                language,
+                "This plan has run. Change a setting to plan again.",
+                "Ce plan a été exécuté. Modifiez un réglage pour planifier à nouveau.",
+            ),
+            Self::RunProgress => pick(
+                language,
+                "{verb} {done} of {total}: {current}",
+                "{verb} {done} sur {total} : {current}",
+            ),
+            Self::VerbCopying => pick(language, "Copying", "Copie en cours"),
+            Self::VerbMoving => pick(language, "Moving", "Déplacement en cours"),
+            Self::Starting => pick(language, "Starting…", "Démarrage…"),
+            Self::PastCopiedOne => pick(language, "copied", "copié"),
+            Self::PastCopiedMany => pick(language, "copied", "copiés"),
+            Self::PastMovedOne => pick(language, "moved", "déplacé"),
+            Self::PastMovedMany => pick(language, "moved", "déplacés"),
+            Self::WrittenOne => pick(language, "written", "écrit"),
+            Self::WrittenMany => pick(language, "written", "écrits"),
+            Self::FailedWord => pick(language, "failed", "en échec"),
+            Self::Cancelled => pick(language, ", cancelled", ", annulé"),
+            Self::RunFailed => pick(
+                language,
+                "The run failed: {message}",
+                "L'exécution a échoué : {message}",
+            ),
+            Self::UndoingNow => pick(language, "Undoing…", "Annulation en cours…"),
+            Self::UndoDone => pick(
+                language,
+                "Undo of run #{run}: {undone} {file} undone, {alone} left alone",
+                "Annulation de l'exécution n° {run} : {undone} {file} {undone_word}, {alone} laissé(s) intact(s)",
+            ),
+            Self::UndoneOne => pick(language, "undone", "annulé"),
+            Self::UndoneMany => pick(language, "undone", "annulés"),
+            Self::UndoFailed => pick(
+                language,
+                "Undo failed: {message}",
+                "L'annulation a échoué : {message}",
+            ),
+            Self::OutputLabel => pick(language, "Output", "Sortie"),
+            Self::Copy => pick(language, "Copy", "Copier"),
+            Self::Move => pick(language, "Move", "Déplacer"),
+            Self::OrganizeInPlace => pick(language, "Organize in place", "Organiser sur place"),
+            Self::RejectedLabel => pick(language, "Rejected", "Rejetés"),
+            Self::MoveRejected => pick(
+                language,
+                "Move rejected to _rejected",
+                "Déplacer les rejetés vers _rejected",
+            ),
+            Self::WriteSidecars => pick(
+                language,
+                "Write tags as XMP sidecars",
+                "Écrire les tags en fichiers XMP",
+            ),
+            Self::InsideFolder => pick(language, "inside {path}", "dans {path}"),
+            Self::NoFolderChosen => pick(language, "no folder chosen", "aucun dossier choisi"),
+            Self::Target => pick(language, "Target", "Cible"),
+            Self::ChooseFolder => pick(language, "Choose folder…", "Choisir un dossier…"),
+            Self::Folders => pick(language, "Folders", "Dossiers"),
+            Self::ExampleBase => pick(
+                language,
+                "Example: files go straight into the base folder",
+                "Exemple : les fichiers vont directement dans le dossier de base",
+            ),
+            Self::ExamplePath => pick(language, "Example: {path}", "Exemple : {path}"),
+            Self::PresetNote => pick(
+                language,
+                "Preset patterns for now; a free-text pattern comes later. {example}",
+                "Modèles prédéfinis pour l'instant ; un modèle libre viendra plus tard. {example}",
+            ),
+            Self::MoreCount => pick(language, "and {count} more", "et {count} de plus"),
+            Self::PlanningNow => pick(language, "Planning…", "Planification…"),
+            Self::ReadingDates => pick(language, "Reading dates…", "Lecture des dates…"),
+            Self::ChooseTargetPlan => pick(
+                language,
+                "Choose a target folder to see the plan.",
+                "Choisissez un dossier de destination pour voir le plan.",
+            ),
+            Self::ToCopy => pick(language, "{count} to copy", "{count} à copier"),
+            Self::ToMove => pick(language, "{count} to move", "{count} à déplacer"),
+            Self::NothingToDo => pick(language, "nothing to do", "rien à faire"),
+            Self::FoldersToCreate => pick(
+                language,
+                "{count} folders to create",
+                "{count} dossiers à créer",
+            ),
+            Self::RenamedClash => pick(
+                language,
+                "{count} renamed to avoid a clash",
+                "{count} renommage(s) pour éviter un conflit",
+            ),
+            Self::SidecarOne => pick(language, "sidecar", "fichier XMP"),
+            Self::SidecarMany => pick(language, "sidecars", "fichiers XMP"),
+            Self::SidecarsToWrite => pick(
+                language,
+                "{count} XMP {sidecar} to write ({merged} merged into an existing one)",
+                "{count} {sidecar} à écrire ({merged} fusionné(s) dans un fichier existant)",
+            ),
+            Self::SkippedCount => pick(language, "{count} skipped", "{count} ignoré(s)"),
+            Self::SkippedHeading => pick(language, "Skipped ({count})", "Ignorés ({count})"),
+            Self::Renamed => pick(language, "renamed", "renommé"),
+            Self::CloseEsc => pick(language, "Close (Esc)", "Fermer (Échap)"),
+            Self::ProcessSummary => pick(
+                language,
+                "{kept} {kept_file} kept, {rejected} rejected {rejected_file} to move. Review the preview, then run.",
+                "{kept} {kept_file} à garder, {rejected} {rejected_file} rejeté(s) à déplacer. Vérifiez l'aperçu, puis lancez.",
+            ),
+            Self::CannotCreate => pick(
+                language,
+                "cannot create {path}: {error}",
+                "impossible de créer {path} : {error}",
+            ),
+            Self::RunStoppedUnexpectedly => pick(
+                language,
+                "the run stopped unexpectedly",
+                "l'exécution s'est arrêtée de façon inattendue",
+            ),
+        }
+    }
+}
+
+pub fn label_name(label: Label, language: Language) -> &'static str {
+    match label {
+        Label::None => Text::NoneLabel,
+        Label::Red => Text::LabelRed,
+        Label::Yellow => Text::LabelYellow,
+        Label::Green => Text::LabelGreen,
+        Label::Blue => Text::LabelBlue,
+        Label::Purple => Text::LabelPurple,
+    }
+    .get(language)
+}
+
+pub fn kind_name(kind: FileKind, language: Language) -> &'static str {
+    match kind {
+        FileKind::Image => Text::KindImage,
+        FileKind::Raw => Text::KindRaw,
+        FileKind::Video => Text::KindVideo,
+        FileKind::Other => Text::KindOther,
+    }
+    .get(language)
+}
+
+pub fn plural(count: usize, one: Text, many: Text, language: Language) -> &'static str {
+    if count == 1 {
+        one.get(language)
+    } else {
+        many.get(language)
+    }
+}
+
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) => {
+                let key = &after[..close];
+                match values.iter().find(|(name, _)| *name == key) {
+                    Some((_, value)) => out.push_str(value),
+                    None => out.push_str(&rest[open..open + close + 2]),
+                }
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push_str(&rest[open..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: &[Text] = &[
+        Text::NoFileSelected,
+        Text::FilesSelected,
+        Text::Decision,
+        Text::Rating,
+        Text::Label,
+        Text::Tags,
+        Text::Tag,
+        Text::Path,
+        Text::Type,
+        Text::Size,
+        Text::Modified,
+        Text::ModifiedUtc,
+        Text::Created,
+        Text::Dimensions,
+        Text::DecisionKeep,
+        Text::DecisionReject,
+        Text::DecisionUndecided,
+        Text::Mixed,
+        Text::NoneLabel,
+        Text::FilterAll,
+        Text::FilterAny,
+        Text::FileOne,
+        Text::FileMany,
+        Text::ItemOne,
+        Text::ItemMany,
+        Text::SymlinkOne,
+        Text::SymlinkMany,
+        Text::Name,
+        Text::Camera,
+        Text::Lens,
+        Text::Exposure,
+        Text::Aperture,
+        Text::FocalLength,
+        Text::Captured,
+        Text::Iso,
+        Text::Gps,
+        Text::LabelRed,
+        Text::LabelYellow,
+        Text::LabelGreen,
+        Text::LabelBlue,
+        Text::LabelPurple,
+        Text::SomeTag,
+        Text::NoFolderOpen,
+        Text::Scanning,
+        Text::OpenFolderButton,
+        Text::OpenFolder,
+        Text::KeptCount,
+        Text::RejectedCount,
+        Text::UndecidedCount,
+        Text::UnreadItems,
+        Text::SkippedSymlinks,
+        Text::Filter,
+        Text::ClearFilters,
+        Text::IncludeSubfolders,
+        Text::FilesShown,
+        Text::FolderPickerFailed,
+        Text::TagNotAdded,
+        Text::SaveEarlierFailed,
+        Text::DecisionsNotLoaded,
+        Text::SaveChangesFailed,
+        Text::NoDataFolder,
+        Text::ViewGrid,
+        Text::ViewList,
+        Text::Loading,
+        Text::NoPreview,
+        Text::PixelMismatch,
+        Text::AddTagPlaceholder,
+        Text::KindImage,
+        Text::KindRaw,
+        Text::KindVideo,
+        Text::KindOther,
+        Text::ShortcutsTitle,
+        Text::ShortcutsClose,
+        Text::SectionBrowse,
+        Text::SectionView,
+        Text::SectionDecide,
+        Text::SectionGeneral,
+        Text::DescUpDown,
+        Text::DescLeftRight,
+        Text::DescShiftUpDown,
+        Text::DescShiftLeftRight,
+        Text::DescSelectAll,
+        Text::DescGrid,
+        Text::DescOpen,
+        Text::DescZoomActual,
+        Text::DescFit,
+        Text::DescZoomIn,
+        Text::DescZoomOut,
+        Text::DescKeep,
+        Text::DescReject,
+        Text::DescUndecided,
+        Text::DescRating,
+        Text::DescLabels,
+        Text::DescPurple,
+        Text::DescClearLabel,
+        Text::DescFocusTag,
+        Text::DescEnter,
+        Text::DescHomeEnd,
+        Text::DescBackspace,
+        Text::DescClipboard,
+        Text::DescProcess,
+        Text::DescHelp,
+        Text::DescEscape,
+        Text::ProcessTitle,
+        Text::PresetDateTag,
+        Text::PresetDate,
+        Text::PresetYmd,
+        Text::PresetNone,
+        Text::ChooseTargetPrompt,
+        Text::RunButton,
+        Text::CancelButton,
+        Text::UndoLastRun,
+        Text::RunNumber,
+        Text::NoDataFolderRun,
+        Text::FilesMoved,
+        Text::PlanRan,
+        Text::RunProgress,
+        Text::VerbCopying,
+        Text::VerbMoving,
+        Text::Starting,
+        Text::PastCopiedOne,
+        Text::PastCopiedMany,
+        Text::PastMovedOne,
+        Text::PastMovedMany,
+        Text::WrittenOne,
+        Text::WrittenMany,
+        Text::FailedWord,
+        Text::Cancelled,
+        Text::RunFailed,
+        Text::UndoingNow,
+        Text::UndoDone,
+        Text::UndoneOne,
+        Text::UndoneMany,
+        Text::UndoFailed,
+        Text::OutputLabel,
+        Text::Copy,
+        Text::Move,
+        Text::OrganizeInPlace,
+        Text::RejectedLabel,
+        Text::MoveRejected,
+        Text::WriteSidecars,
+        Text::InsideFolder,
+        Text::NoFolderChosen,
+        Text::Target,
+        Text::ChooseFolder,
+        Text::Folders,
+        Text::ExampleBase,
+        Text::ExamplePath,
+        Text::PresetNote,
+        Text::MoreCount,
+        Text::PlanningNow,
+        Text::ReadingDates,
+        Text::ChooseTargetPlan,
+        Text::ToCopy,
+        Text::ToMove,
+        Text::NothingToDo,
+        Text::FoldersToCreate,
+        Text::RenamedClash,
+        Text::SidecarOne,
+        Text::SidecarMany,
+        Text::SidecarsToWrite,
+        Text::SkippedCount,
+        Text::SkippedHeading,
+        Text::Renamed,
+        Text::CloseEsc,
+        Text::ProcessSummary,
+        Text::CannotCreate,
+        Text::RunStoppedUnexpectedly,
+    ];
+
+    const SAME_WORD_IN_BOTH: &[Text] = &[
+        Text::Tags,
+        Text::Tag,
+        Text::Type,
+        Text::Iso,
+        Text::Gps,
+        Text::Dimensions,
+        Text::KindImage,
+        Text::KindRaw,
+    ];
+
+    #[test]
+    fn from_locale_detects_french() {
+        assert_eq!(Language::from_locale("fr_FR.UTF-8"), Language::Fr);
+        assert_eq!(Language::from_locale("fr"), Language::Fr);
+        assert_eq!(Language::from_locale("FR_ca"), Language::Fr);
+    }
+
+    #[test]
+    fn from_locale_defaults_to_english() {
+        assert_eq!(Language::from_locale("en_US"), Language::En);
+        assert_eq!(Language::from_locale(""), Language::En);
+        assert_eq!(Language::from_locale("C"), Language::En);
+        assert_eq!(Language::from_locale("POSIX"), Language::En);
+        assert_eq!(Language::from_locale("de_DE.UTF-8"), Language::En);
+    }
+
+    #[test]
+    fn every_text_has_english_and_french() {
+        for text in ALL {
+            let english = text.get(Language::En);
+            let french = text.get(Language::Fr);
+            assert!(!english.is_empty(), "{text:?} has no English text");
+            assert!(!french.is_empty(), "{text:?} has no French text");
+            if SAME_WORD_IN_BOTH.contains(text) {
+                assert_eq!(english, french, "{text:?} is listed as the same word");
+            } else {
+                assert_ne!(
+                    english, french,
+                    "{text:?} has the same text in both languages"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plural_picks_by_count() {
+        assert_eq!(
+            plural(1, Text::FileOne, Text::FileMany, Language::En),
+            "file"
+        );
+        assert_eq!(
+            plural(0, Text::FileOne, Text::FileMany, Language::En),
+            "files"
+        );
+        assert_eq!(
+            plural(2, Text::FileOne, Text::FileMany, Language::Fr),
+            "fichiers"
+        );
+    }
+
+    #[test]
+    fn fill_replaces_named_values() {
+        let text = fill(
+            "{shown} of {total} files",
+            &[("shown", "3"), ("total", "10")],
+        );
+        assert_eq!(text, "3 of 10 files");
+        assert_eq!(fill("no keys", &[("unused", "x")]), "no keys");
+    }
+}
