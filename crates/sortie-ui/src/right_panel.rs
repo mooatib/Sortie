@@ -3,6 +3,7 @@ use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::{Common, Decision, Label, Metadata, Rating, Row, SelectionSummary};
 
 use crate::file_list::label_dot;
+use crate::i18n::{Language, Text, fill, kind_name, label_name};
 use crate::tag_input::TagInput;
 use crate::workspace::SortieWindow;
 
@@ -13,6 +14,7 @@ pub fn render(
     tag_input: &Entity<TagInput>,
     cx: &mut Context<SortieWindow>,
 ) -> impl IntoElement {
+    let lang = Language::current(cx);
     let panel = div()
         .w(px(300.))
         .h_full()
@@ -25,52 +27,81 @@ pub fn render(
         .text_sm();
 
     let Some(row) = focused.filter(|_| summary.count > 0) else {
-        return panel.child(div().text_color(rgb(0x999999)).child("No file selected"));
+        return panel.child(
+            div()
+                .text_color(rgb(0x999999))
+                .child(Text::NoFileSelected.get(lang)),
+        );
     };
 
     let mut details = div().flex_1().min_h_0().flex().flex_col().gap_2();
     if summary.count > 1 {
-        details = details.child(
-            div()
-                .text_base()
-                .child(format!("{} files selected", summary.count)),
-        );
+        details = details.child(div().text_base().child(fill(
+            Text::FilesSelected.get(lang),
+            &[("count", &summary.count.to_string())],
+        )));
     } else {
         details = details.child(div().text_base().child(row.entry.name_lossy().into_owned()));
     }
     details = details
-        .child(info_row("Decision", decision_text(summary.decision)))
-        .child(element_row("Rating", rating_element(summary.rating)))
-        .child(element_row("Label", label_element(summary.label)))
-        .child(element_row("Tags", tag_chips(&summary, cx)));
+        .child(info_row(
+            Text::Decision.get(lang),
+            decision_text(summary.decision, lang),
+        ))
+        .child(element_row(
+            Text::Rating.get(lang),
+            rating_element(summary.rating, lang),
+        ))
+        .child(element_row(
+            Text::Label.get(lang),
+            label_element(summary.label, lang),
+        ))
+        .child(element_row(
+            Text::Tags.get(lang),
+            tag_chips(&summary, lang, cx),
+        ));
     if summary.count == 1 {
         let entry = &row.entry;
         details = details
-            .child(info_row("Path", entry.path.display().to_string()))
-            .child(info_row("Type", entry.kind.label().to_string()))
-            .child(info_row("Size", format_size(entry.size)))
-            .child(info_row("Modified", format_timestamp(entry.modified)))
-            .child(info_row("Created", format_timestamp(entry.created)))
             .child(info_row(
-                "Dimensions",
+                Text::Path.get(lang),
+                entry.path.display().to_string(),
+            ))
+            .child(info_row(
+                Text::Type.get(lang),
+                kind_name(entry.kind, lang).to_string(),
+            ))
+            .child(info_row(Text::Size.get(lang), format_size(entry.size)))
+            .child(info_row(
+                Text::Modified.get(lang),
+                format_timestamp(entry.modified),
+            ))
+            .child(info_row(
+                Text::Created.get(lang),
+                format_timestamp(entry.created),
+            ))
+            .child(info_row(
+                Text::Dimensions.get(lang),
                 info.and_then(|m| m.dimensions)
                     .map_or("—".to_string(), |(w, h)| format!("{w} × {h} px")),
             ))
-            .children(photo_rows(info));
+            .children(photo_rows(info, lang));
     }
     panel.child(details).child(tag_input.clone())
 }
 
-fn decision_text(decision: Common<Decision>) -> String {
+fn decision_text(decision: Common<Decision>, language: Language) -> String {
     match decision {
-        Common::Same(Decision::Keep) => "Keep".to_string(),
-        Common::Same(Decision::Reject) => "Reject".to_string(),
-        Common::Same(Decision::Undecided) | Common::Nothing => "Undecided".to_string(),
-        Common::Mixed => "mixed".to_string(),
+        Common::Same(Decision::Keep) => Text::DecisionKeep.get(language).to_string(),
+        Common::Same(Decision::Reject) => Text::DecisionReject.get(language).to_string(),
+        Common::Same(Decision::Undecided) | Common::Nothing => {
+            Text::DecisionUndecided.get(language).to_string()
+        }
+        Common::Mixed => Text::Mixed.get(language).to_string(),
     }
 }
 
-fn rating_element(rating: Common<Rating>) -> Div {
+fn rating_element(rating: Common<Rating>, language: Language) -> Div {
     match rating {
         Common::Same(rating) if rating.stars() > 0 => {
             let stars = usize::from(rating.stars());
@@ -81,12 +112,16 @@ fn rating_element(rating: Common<Rating>) -> Div {
                 "☆".repeat(empty)
             ))
         }
-        Common::Mixed => div().text_color(rgb(0x999999)).child("mixed"),
-        _ => div().text_color(rgb(0x999999)).child("None"),
+        Common::Mixed => div()
+            .text_color(rgb(0x999999))
+            .child(Text::Mixed.get(language)),
+        _ => div()
+            .text_color(rgb(0x999999))
+            .child(Text::NoneLabel.get(language)),
     }
 }
 
-fn label_element(label: Common<Label>) -> Div {
+fn label_element(label: Common<Label>, language: Language) -> Div {
     match label {
         Common::Same(label) if label != Label::None => div()
             .flex()
@@ -94,16 +129,28 @@ fn label_element(label: Common<Label>) -> Div {
             .items_center()
             .gap_2()
             .child(label_dot(label))
-            .child(label.name()),
-        Common::Mixed => div().text_color(rgb(0x999999)).child("mixed"),
-        _ => div().text_color(rgb(0x999999)).child("None"),
+            .child(label_name(label, language)),
+        Common::Mixed => div()
+            .text_color(rgb(0x999999))
+            .child(Text::Mixed.get(language)),
+        _ => div()
+            .text_color(rgb(0x999999))
+            .child(Text::NoneLabel.get(language)),
     }
 }
 
-fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div {
+fn tag_chips(
+    summary: &SelectionSummary,
+    language: Language,
+    cx: &mut Context<SortieWindow>,
+) -> Div {
     let chips = div().flex().flex_row().flex_wrap().gap_1();
     if summary.common_tags.is_empty() && summary.partial_tags.is_empty() {
-        return chips.child(div().text_color(rgb(0x999999)).child("None"));
+        return chips.child(
+            div()
+                .text_color(rgb(0x999999))
+                .child(Text::NoneLabel.get(language)),
+        );
     }
     let common = summary.common_tags.iter().map(|name| (name, false));
     let partial = summary.partial_tags.iter().map(|name| (name, true));
@@ -120,7 +167,7 @@ fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div 
             .bg(rgb(if some { 0x2a2a2a } else { 0x34455c }))
             .text_color(rgb(if some { 0x999999 } else { 0xdddddd }))
             .child(if some {
-                format!("{name} (some)")
+                fill(Text::SomeTag.get(language), &[("name", name.as_str())])
             } else {
                 name.clone()
             })
@@ -137,18 +184,18 @@ fn tag_chips(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div 
     }))
 }
 
-fn photo_rows(info: Option<&Metadata>) -> Vec<Div> {
+fn photo_rows(info: Option<&Metadata>, language: Language) -> Vec<Div> {
     let Some(meta) = info else {
         return Vec::new();
     };
     let mut rows = Vec::new();
     let text_fields = [
-        ("Camera", &meta.camera),
-        ("Lens", &meta.lens),
-        ("Exposure", &meta.exposure),
-        ("Aperture", &meta.f_number),
-        ("Focal length", &meta.focal_length),
-        ("Captured", &meta.capture_time),
+        (Text::Camera.get(language), &meta.camera),
+        (Text::Lens.get(language), &meta.lens),
+        (Text::Exposure.get(language), &meta.exposure),
+        (Text::Aperture.get(language), &meta.f_number),
+        (Text::FocalLength.get(language), &meta.focal_length),
+        (Text::Captured.get(language), &meta.capture_time),
     ];
     for (label, value) in text_fields {
         if let Some(value) = value {
@@ -156,10 +203,13 @@ fn photo_rows(info: Option<&Metadata>) -> Vec<Div> {
         }
     }
     if let Some(iso) = meta.iso {
-        rows.push(info_row("ISO", iso.to_string()));
+        rows.push(info_row(Text::Iso.get(language), iso.to_string()));
     }
     if let Some((latitude, longitude)) = meta.gps {
-        rows.push(info_row("GPS", format!("{latitude:.5}, {longitude:.5}")));
+        rows.push(info_row(
+            Text::Gps.get(language),
+            format!("{latitude:.5}, {longitude:.5}"),
+        ));
     }
     rows
 }
