@@ -1,4 +1,5 @@
 use gpui::{App, Global};
+use sortie_core::{FileKind, Label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -596,6 +597,28 @@ impl Text {
             ),
         }
     }
+}
+
+pub fn label_name(label: Label, language: Language) -> &'static str {
+    match label {
+        Label::None => Text::NoneLabel,
+        Label::Red => Text::LabelRed,
+        Label::Yellow => Text::LabelYellow,
+        Label::Green => Text::LabelGreen,
+        Label::Blue => Text::LabelBlue,
+        Label::Purple => Text::LabelPurple,
+    }
+    .get(language)
+}
+
+pub fn kind_name(kind: FileKind, language: Language) -> &'static str {
+    match kind {
+        FileKind::Image => Text::KindImage,
+        FileKind::Raw => Text::KindRaw,
+        FileKind::Video => Text::KindVideo,
+        FileKind::Other => Text::KindOther,
+    }
+    .get(language)
 }
 
 pub fn plural(count: usize, one: Text, many: Text, language: Language) -> &'static str {

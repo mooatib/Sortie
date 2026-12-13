@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::i18n::{Language, Text};
 use gpui::{
     ClickEvent, Context, Div, EventEmitter, Modifiers, ObjectFit, RenderImage, ScrollStrategy,
     Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rgb,
@@ -498,6 +499,7 @@ impl FileListView {
     }
 
     fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let language = Language::current(cx);
         let rows = self.session.rows();
         range
             .filter_map(|position| {
@@ -540,7 +542,7 @@ impl FileListView {
                                 div()
                                     .w(px(50.))
                                     .text_color(rgb(badges.decision_color()))
-                                    .child(badges.decision_label()),
+                                    .child(badges.decision_label(language)),
                             )
                             .child(badges.rating_text())
                             .child(label_dot(badges.label))
@@ -557,6 +559,7 @@ impl FileListView {
     }
 
     fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
+        let language = Language::current(cx);
         let columns = self.columns;
         range
             .map(|grid_row| {
@@ -602,6 +605,7 @@ impl FileListView {
         state: SelectState,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let language = Language::current(cx);
         let body = match image {
             Some(image) => img(image)
                 .size_full()
@@ -676,7 +680,7 @@ impl FileListView {
                     .text_xs()
                     .bg(rgb(0x000000))
                     .text_color(rgb(badges.decision_color()))
-                    .child(badges.decision_label()),
+                    .child(badges.decision_label(language)),
             )
     }
 
@@ -736,10 +740,10 @@ impl RowBadges {
         }
     }
 
-    fn decision_label(self) -> &'static str {
+    fn decision_label(self, language: Language) -> &'static str {
         match self.decision {
-            Decision::Keep => "Keep",
-            Decision::Reject => "Reject",
+            Decision::Keep => Text::DecisionKeep.get(language),
+            Decision::Reject => Text::DecisionReject.get(language),
             Decision::Undecided => "—",
         }
     }
@@ -792,6 +796,7 @@ impl Render for FileListView {
         for image in self.to_drop.drain(..) {
             let _ = window.drop_image(image);
         }
+        let lang = Language::current(cx);
 
         let toggle = div()
             .id("toggle-view-mode")
@@ -801,8 +806,8 @@ impl Render for FileListView {
             .hover(|b| b.text_color(rgb(0xffffff)))
             .on_click(cx.listener(|this, _event, _window, cx| this.toggle_view_mode(cx)))
             .child(match self.mode {
-                ViewMode::List => "Grid",
-                ViewMode::Grid => "List",
+                ViewMode::List => Text::ViewGrid.get(lang),
+                ViewMode::Grid => Text::ViewList.get(lang),
             });
 
         let header = div()
@@ -818,20 +823,20 @@ impl Render for FileListView {
             .border_color(rgb(0x333333));
         let header = match self.mode {
             ViewMode::List => header
-                .child(self.header_cell("Name", SortKey::Name, None, cx))
-                .child(self.header_cell("Size", SortKey::Size, Some(90.), cx))
-                .child(self.header_cell("Type", SortKey::Type, Some(70.), cx))
-                .child(div().w(px(DECISION_WIDTH)).child("Decision"))
+                .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
+                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(90.), cx))
+                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(70.), cx))
+                .child(div().w(px(DECISION_WIDTH)).child(Text::Decision.get(lang)))
                 .child(self.header_cell(
-                    "Modified (UTC)",
+                    Text::ModifiedUtc.get(lang),
                     SortKey::Modified,
                     Some(MODIFIED_WIDTH),
                     cx,
                 )),
             ViewMode::Grid => header
-                .child(self.header_cell("Name", SortKey::Name, None, cx))
-                .child(self.header_cell("Modified", SortKey::Modified, Some(90.), cx))
-                .child(self.header_cell("Size", SortKey::Size, Some(60.), cx)),
+                .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
+                .child(self.header_cell(Text::Modified.get(lang), SortKey::Modified, Some(90.), cx))
+                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(60.), cx)),
         }
         .child(toggle);
 
