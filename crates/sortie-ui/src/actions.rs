@@ -41,5 +41,7 @@ actions!(
         ZoomOut,
         ShowProcess,
         CloseProcess,
+        ToggleShortcutHelp,
+        CloseShortcutHelp,
     ]
 );

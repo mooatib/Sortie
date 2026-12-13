@@ -13,15 +13,16 @@ use sortie_core::{
 };
 
 use crate::actions::{
-    ClearLabel, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel, FocusTagInput,
-    MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectAll, SelectDown, SelectNext,
-    SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
+    ClearLabel, CloseShortcutHelp, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel,
+    FocusTagInput, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectAll, SelectDown,
+    SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
     SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
-    ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid, ToggleSubfolders,
-    ZoomIn, ZoomOut, ZoomToActual,
+    ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
+    ToggleShortcutHelp, ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
 use crate::process_panel::{CloseRequested, ProcessPanel};
+use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
@@ -51,6 +52,8 @@ pub struct SortieWindow {
     info: Option<(PathBuf, Metadata)>,
     info_generation: u64,
     process: Option<Entity<ProcessPanel>>,
+    shortcut_help: bool,
+    shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
     _quit_hook: Subscription,
     _selection_hook: Subscription,
@@ -136,6 +139,8 @@ impl SortieWindow {
             info: None,
             info_generation: 0,
             process: None,
+            shortcut_help: false,
+            shortcut_help_focus: cx.focus_handle(),
             focus,
             _quit_hook: quit_hook,
             _selection_hook: selection_hook,
@@ -148,6 +153,7 @@ impl SortieWindow {
         let (Some(root), None) = (self.folder.clone(), &self.process) else {
             return;
         };
+        self.shortcut_help = false;
         let rows = self.list.read(cx).session().rows();
         let items = keep_items(rows, |row| {
             row.entry.modified.and_then(CivilDate::from_system_time)
@@ -170,6 +176,25 @@ impl SortieWindow {
         let handle = panel.focus_handle(cx);
         window.focus(&handle, cx);
         self.process = Some(panel);
+        cx.notify();
+    }
+
+    fn toggle_shortcut_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcut_help {
+            self.close_shortcut_help(window, cx);
+        } else {
+            self.shortcut_help = true;
+            window.focus(&self.shortcut_help_focus, cx);
+            cx.notify();
+        }
+    }
+
+    fn close_shortcut_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shortcut_help {
+            return;
+        }
+        self.shortcut_help = false;
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -536,6 +561,12 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &ShowProcess, window, cx| {
                 this.show_process(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleShortcutHelp, window, cx| {
+                this.toggle_shortcut_help(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseShortcutHelp, window, cx| {
+                this.close_shortcut_help(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
             }))
@@ -659,5 +690,8 @@ impl Render for SortieWindow {
                 cx,
             ))
             .children(self.process.clone())
+            .when(self.shortcut_help, |root| {
+                root.child(shortcut_help::overlay(&self.shortcut_help_focus))
+            })
     }
 }
