@@ -52,7 +52,11 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
     (Text::ProcessTitle, &[("Ctrl/Cmd + E", Text::DescProcess)]),
     (
         Text::SectionGeneral,
-        &[("?", Text::DescHelp), ("Escape", Text::DescEscape)],
+        &[
+            ("?", Text::DescHelp),
+            ("Ctrl/Cmd + T", Text::DescTheme),
+            ("Escape", Text::DescEscape),
+        ],
     ),
 ];
 
