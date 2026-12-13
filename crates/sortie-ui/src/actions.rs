@@ -43,5 +43,6 @@ actions!(
         CloseProcess,
         ToggleShortcutHelp,
         CloseShortcutHelp,
+        ToggleTheme,
     ]
 );

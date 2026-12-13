@@ -16,6 +16,13 @@ impl Mode {
         }
     }
 
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or(Self::Dark)
     }
@@ -184,7 +191,7 @@ impl Palette {
 
 #[cfg(test)]
 mod tests {
-    use gpui::Rgba;
+    use gpui::{Rgba, WindowAppearance};
 
     use super::*;
 
@@ -259,6 +266,22 @@ mod tests {
         }
         assert_eq!(p.placeholder, hsla(0., 0., 0.6, 0.6));
         assert_eq!(p.text_selection, translucent(0x4a86d066));
+    }
+
+    #[test]
+    fn mode_follows_the_os_appearance_and_toggles() {
+        assert_eq!(Mode::from_appearance(WindowAppearance::Light), Mode::Light);
+        assert_eq!(
+            Mode::from_appearance(WindowAppearance::VibrantLight),
+            Mode::Light
+        );
+        assert_eq!(Mode::from_appearance(WindowAppearance::Dark), Mode::Dark);
+        assert_eq!(
+            Mode::from_appearance(WindowAppearance::VibrantDark),
+            Mode::Dark
+        );
+        assert_eq!(Mode::Dark.toggled(), Mode::Light);
+        assert_eq!(Mode::Light.toggled(), Mode::Dark);
     }
 
     #[test]

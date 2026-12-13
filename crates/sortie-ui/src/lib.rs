@@ -75,6 +75,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
+        KeyBinding::new(mod_key!("t"), ToggleTheme, context),
         KeyBinding::new("?", ToggleShortcutHelp, context),
     ]);
     cx.bind_keys([

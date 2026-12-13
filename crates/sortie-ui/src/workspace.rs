@@ -18,7 +18,7 @@ use crate::actions::{
     SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
     SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
     ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleShortcutHelp, ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
+    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
 use crate::i18n::{Language, Text, fill};
@@ -598,6 +598,11 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
+            }))
+            .on_action(cx.listener(|_this, _: &ToggleTheme, _window, cx| {
+                let next = Mode::current(cx).toggled();
+                cx.set_global(next);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_next(cx));
