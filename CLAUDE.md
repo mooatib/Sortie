@@ -74,6 +74,8 @@ cargo test --workspace
 
 Also: new core logic has unit tests, new file operations have undo tests, and the app builds with `cargo build`.
 
+UI changes include `#[gpui::test]` tests (in `crates/sortie-ui/src/ui_tests/`) that drive new actions and flows by keystroke or action. Tests never use the real OS trash (`TrashChoice::Folder`).
+
 ## How to work
 
 - Work in thin vertical slices, each one runnable. Suggested order: (1) window that lists a folder, (2) tag one file and persist it, (3) a sort rule with preview and undo, (4) bulk operations.

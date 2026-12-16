@@ -34,6 +34,7 @@ New crates needed (with why), or "none".
 ## Done when
 
 - New core logic has unit tests; new file operations have undo tests
+- New UI actions/flows have `#[gpui::test]` coverage
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
