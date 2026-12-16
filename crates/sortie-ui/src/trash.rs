@@ -8,6 +8,7 @@ use sortie_core::{OsTrash, Trash, TrashError};
 
 #[derive(Clone)]
 pub(crate) enum TrashChoice {
+    #[cfg_attr(test, allow(dead_code))]
     Os,
     #[cfg(test)]
     Folder(PathBuf),
@@ -16,8 +17,16 @@ pub(crate) enum TrashChoice {
 impl Global for TrashChoice {}
 
 impl TrashChoice {
+    #[cfg(not(test))]
     pub(crate) fn current(cx: &App) -> Self {
         cx.try_global::<Self>().cloned().unwrap_or(Self::Os)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().cloned().unwrap_or_else(|| {
+            panic!("tests must set TrashChoice::Folder before using the process panel")
+        })
     }
 }
 
@@ -38,5 +47,6 @@ fn move_to_folder(path: &Path, bin: &Path) -> Result<(), TrashError> {
         .map(|index| bin.join(index.to_string()))
         .find(|candidate| !candidate.exists())
         .ok_or_else(|| TrashError("no free trash slot".to_string()))?;
-    fs::rename(path, &target).map_err(|err| TrashError(err.to_string()))
+    fs::hard_link(path, &target).map_err(|err| TrashError(err.to_string()))?;
+    fs::remove_file(path).map_err(|err| TrashError(err.to_string()))
 }
