@@ -14,3 +14,7 @@ workspace = true
 gpui.workspace = true
 sortie-core = { path = "../sortie-core" }
 image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

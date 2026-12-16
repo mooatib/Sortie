@@ -538,6 +538,16 @@ impl SortieWindow {
     pub(crate) fn list(&self) -> &Entity<FileListView> {
         &self.list
     }
+
+    #[cfg(test)]
+    pub(crate) fn shortcut_help_open(&self) -> bool {
+        self.shortcut_help
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process(&self) -> Option<&Entity<ProcessPanel>> {
+        self.process.as_ref()
+    }
 }
 
 struct ScanOutcome {

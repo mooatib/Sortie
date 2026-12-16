@@ -9,14 +9,15 @@ use gpui::{
 };
 use sortie_core::db;
 use sortie_core::{
-    CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OsTrash, OutputSettings,
-    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Strategy,
+    CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OutputSettings,
+    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Strategy, Trash,
     UndoReport, build_plan, execute, read_metadata, undo_run,
 };
 
-use crate::actions::CloseProcess;
+use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::Palette;
+use crate::trash::TrashChoice;
 
 pub const KEY_CONTEXT: &str = "ProcessPanel";
 
@@ -73,6 +74,7 @@ fn run_copy(
     cancel: &CancelFlag,
     sender: &Sender<RunMessage>,
     language: Language,
+    trash: &dyn Trash,
 ) -> Result<RunReport, String> {
     let conn = db::open(db_path).map_err(|err| err.to_string())?;
     let backups = backups_dir(db_path);
@@ -85,15 +87,15 @@ fn run_copy(
             ],
         )
     })?;
-    execute(plan, &conn, &OsTrash, &backups, cancel, &mut |progress| {
+    execute(plan, &conn, trash, &backups, cancel, &mut |progress| {
         let _ = sender.send(RunMessage::Progress(progress));
     })
     .map_err(|err| err.to_string())
 }
 
-fn undo_last(db_path: &Path, run_id: i64) -> Result<UndoReport, String> {
+fn undo_last(db_path: &Path, run_id: i64, trash: &dyn Trash) -> Result<UndoReport, String> {
     let conn = db::open(db_path).map_err(|err| err.to_string())?;
-    undo_run(run_id, &conn, &OsTrash).map_err(|err| err.to_string())
+    undo_run(run_id, &conn, trash).map_err(|err| err.to_string())
 }
 
 fn find_undoable_run(db_path: &Path) -> Option<i64> {
@@ -254,6 +256,7 @@ impl ProcessPanel {
         let plan = plan.clone();
         let run_generation = self.generation;
         let language = Language::current(cx);
+        let trash = TrashChoice::current(cx);
         let cancel = CancelFlag::new();
         self.run = RunStatus::Running {
             cancel: cancel.clone(),
@@ -263,7 +266,7 @@ impl ProcessPanel {
         cx.notify();
         let (sender, receiver) = channel();
         cx.background_spawn(async move {
-            let result = run_copy(&db_path, &plan, &cancel, &sender, language);
+            let result = run_copy(&db_path, &plan, &cancel, &sender, language, &trash);
             let _ = sender.send(RunMessage::Finished(result));
         })
         .detach();
@@ -348,10 +351,11 @@ impl ProcessPanel {
             return;
         }
         self.undo = UndoStatus::Working;
+        let trash = TrashChoice::current(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { undo_last(&db_path, run_id) })
+                .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.undo = match result {
@@ -697,6 +701,7 @@ impl ProcessPanel {
             .child(
                 button(palette, "pick-target", Text::ChooseFolder.get(language))
                     .when(in_place, |b| b.opacity(0.4))
+                    .debug_selector(|| "process-choose-target".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if this.settings.strategy != Strategy::OrganizeInPlace {
                             this.pick_target(cx);
@@ -1021,6 +1026,8 @@ impl Render for ProcessPanel {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseProcess, _window, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &RunProcess, _window, cx| this.start_run(cx)))
+            .on_action(cx.listener(|this, _: &UndoLastRun, _window, cx| this.start_undo(cx)))
             .absolute()
             .size_full()
             .occlude()

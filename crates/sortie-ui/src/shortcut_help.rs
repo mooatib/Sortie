@@ -49,7 +49,14 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
             ("Ctrl/Cmd + V / X / C", Text::DescClipboard),
         ],
     ),
-    (Text::ProcessTitle, &[("Ctrl/Cmd + E", Text::DescProcess)]),
+    (
+        Text::ProcessTitle,
+        &[
+            ("Ctrl/Cmd + E", Text::DescProcess),
+            ("Ctrl/Cmd + Enter", Text::DescRunProcess),
+            ("Ctrl/Cmd + Z", Text::DescUndoRun),
+        ],
+    ),
     (
         Text::SectionGeneral,
         &[
