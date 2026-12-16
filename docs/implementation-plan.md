@@ -107,8 +107,9 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 ## Phase E — Polish
 
 ### Step 10.
-- Keyboard shortcut help overlay (SES-02); drag-and-drop source folder (SRC-01).
-- English and French UI; light and dark themes.
+- Keyboard shortcut help overlay (SES-02): done (#23).
+- English and French UI: done (#24). Light and dark themes: done (#25).
+- Drag-and-drop source folder (SRC-01): not done yet.
 - Packaging and release builds for Windows, macOS and Linux.
 
 ## Later (Should / Could, after the MVP)
