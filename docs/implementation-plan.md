@@ -109,8 +109,25 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 ### Step 10.
 - Keyboard shortcut help overlay (SES-02): done (#23).
 - English and French UI: done (#24). Light and dark themes: done (#25).
-- Drag-and-drop source folder (SRC-01): not done yet.
-- Packaging and release builds for Windows, macOS and Linux.
+- Drag-and-drop source folder (SRC-01) and release packaging: moved to Phase F (steps 12 and 14).
+
+## Phase F — MVP gaps
+
+### Step 11. File type and date filters — FLT-01, FLT-02
+- Filter by type (JPEG, RAW, PNG, video, PDF, other) and by date (EXIF capture date, else modified date), combined with AND.
+- Pure logic in core with unit tests; UI in the left panel.
+
+### Step 12. Drag-and-drop source folder — SRC-01
+- Drop a folder on the window to set it as the source, as the folder picker does.
+- Check the GPUI drop API against the pinned source first.
+
+### Step 13. Validation on real files and at scale
+- Real DNG and RAF files from several cameras; Process run, cancel and undo in a window.
+- Measure viewer timing and the 5,000- and 50,000-file targets; record results in `docs/open-issues.md`.
+
+### Step 14. Release packaging for Windows, macOS and Linux
+- Tag-triggered CI job that attaches runnable builds for all three platforms to a GitHub release.
+- Unsigned first; signing is a separate decision.
 
 ## Later (Should / Could, after the MVP)
 
