@@ -10,38 +10,51 @@ organize everything in a single previewed, undoable batch.
 - **Cross-platform**: Windows, macOS and Linux. Open source, GPL-3.0.
 
 > **Status: early development (v0.1, pre-release).** Sortie is being built in thin vertical
-> slices; the Process step (the only one that moves or renames files) is not implemented yet,
-> so the app currently never modifies your files.
+> slices. The Process step now moves, copies and renames files, always after a preview and with
+> undo. Packaging and release builds are not available yet: build from source.
 
 ## What works today
 
-- Pick a folder (`Ctrl-O`, `Cmd-O` on macOS) and list its files, with totals and sorting by name, date, size or type.
+- Pick a folder (`Ctrl-O`, `Cmd-O` on macOS) and list its files, with totals and sorting by name, date, size or type. Switch between list and thumbnail grid (`G`).
 - Large viewer for JPEG and PNG, plus embedded previews of DNG and Fuji RAF files. Fit, zoom and pan.
-- Keep / Reject / Undecided per file, with counters. Decisions are stored in a local SQLite database and survive restarts.
+- Keep / Reject / Undecided per file, star ratings (0 to 5), colour labels and free-form tags, on one file or a multi-selection.
+- Filters by decision, rating, label and tag.
 - Info panel with file metadata (EXIF and basic file information).
+- Process (`Ctrl-E`, `Cmd-E` on macOS): preview the plan, then Copy, Move or Organize in place into folders. Rejected files go to a `_rejected` folder. Tags, ratings and labels are written as XMP sidecars. Every run is journaled and can be undone.
+- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale), light and dark themes (`Ctrl-T`, `Cmd-T` on macOS).
+- Decisions, ratings, labels and tags are stored in a local SQLite database and survive restarts.
 
-Planned next: thumbnail grid, tags, ratings and colour labels, filters, then Process
-(copy/move/organize with preview and undo, XMP sidecar tags). See the
-[implementation plan](docs/implementation-plan.md) and the
+Planned next: drag-and-drop of a source folder, then packaging and release builds for
+Windows, macOS and Linux. See the [implementation plan](docs/implementation-plan.md) and the
 [product definition](docs/Sortie%20—%20Product%20Definition%20%26%20Functional%20Scope.md).
 
 ## Keyboard shortcuts
 
+Press `?` in the app for the full list. The main ones:
+
 | Key | Action |
 | --- | --- |
 | `Ctrl-O` / `Cmd-O` | Open folder |
-| `←` `↑` / `→` `↓` | Previous / next file |
+| `←` `↑` `→` `↓` | Previous / next file (with `Shift`: extend selection) |
+| `Ctrl-A` / `Cmd-A` | Select all |
 | `P` / `X` / `U` | Keep / Reject / Undecided |
+| `0`–`5` | Star rating |
+| `6` `7` `8` `9` / `Ctrl-9` | Label red / yellow / green / blue / purple (`L` clears) |
+| `T` | Edit tags |
+| `G` | Toggle thumbnail grid |
 | `=` / `-` | Zoom in / out |
-| `0` / `Z` | Fit to panel / zoom to 100% |
+| `F` / `Z` | Fit to panel / zoom to 100% |
+| `Ctrl-E` / `Cmd-E` | Open Process |
+| `Ctrl-T` / `Cmd-T` | Toggle light / dark theme |
+| `?` | Shortcut help |
 
 ## Safety principles
 
 Sortie moves and renames your files, so these rules are non-negotiable (details in [CLAUDE.md](CLAUDE.md)):
 
-1. Every change is planned and can be previewed (dry run) before it runs.
+1. Nothing on disk changes until you press Process, and every change is planned and previewed (dry run) first.
 2. Every executed operation is journaled and undoable. No new operation type ships without undo.
-3. Files are never permanently deleted, and never overwritten. Rejected files go to a `_rejected` folder.
+3. Files are never permanently deleted, and never overwritten. Rejected files go to a `_rejected` folder; cross-device moves copy, verify, then send the original to the OS trash.
 4. Tags are written to XMP sidecar files, never into your original files.
 5. No file or database I/O on the UI thread.
 
@@ -67,7 +80,7 @@ sudo apt-get install -y libasound2-dev libfontconfig-dev libglib2.0-dev libssl-d
   libzstd-dev libva-dev
 ```
 
-The session database lives in the per-user app data directory (`Sortie/sortie.db`).
+The session database lives in the per-user app data directory (`Sortie/sortie.db`), next to the thumbnail cache and sidecar backups.
 
 ## Development
 
@@ -84,7 +97,7 @@ Layout (Cargo workspace with a hard split between logic and UI):
 
 | Crate | Role |
 | --- | --- |
-| `crates/sortie-core` | All product logic: scanning, metadata, previews, session database, decisions, sorting. No GPUI dependency; testable without a window. |
+| `crates/sortie-core` | All product logic: scanning, metadata, previews, thumbnails, session database, decisions, tags, filters, operation plans, journal and undo, XMP sidecars. No GPUI dependency; testable without a window. |
 | `crates/sortie-ui` | GPUI views, actions and keybindings. Thin: renders state and dispatches into core. |
 | `crates/sortie-app` | The binary that wires the two together. |
 
