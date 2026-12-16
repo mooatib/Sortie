@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
-sortie-core = { path = "../sortie-core" }
+sortie-core = { path = "../core" }
 image = { version = "0.25", default-features = false }
 
 [dev-dependencies]

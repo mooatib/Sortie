@@ -97,9 +97,9 @@ Layout (Cargo workspace with a hard split between logic and UI):
 
 | Crate | Role |
 | --- | --- |
-| `crates/sortie-core` | All product logic: scanning, metadata, previews, thumbnails, session database, decisions, tags, filters, operation plans, journal and undo, XMP sidecars. No GPUI dependency; testable without a window. |
-| `crates/sortie-ui` | GPUI views, actions and keybindings. Thin: renders state and dispatches into core. |
-| `crates/sortie-app` | The binary that wires the two together. |
+| `core` | All product logic: scanning, metadata, previews, thumbnails, session database, decisions, tags, filters, operation plans, journal and undo, XMP sidecars. No GPUI dependency; testable without a window. |
+| `ui` | GPUI views, actions and keybindings. Thin: renders state and dispatches into core. |
+| `app` | The binary that wires the two together. |
 
 Other docs: [CONTRIBUTING.md](CONTRIBUTING.md) (PR checks), [CLAUDE.md](CLAUDE.md)
 (architecture, safety and Rust conventions), [docs/open-issues.md](docs/open-issues.md),
