@@ -7,6 +7,7 @@ mod right_panel;
 mod shortcut_help;
 mod tag_input;
 mod theme;
+mod trash;
 mod viewer;
 mod workspace;
 
@@ -33,6 +34,9 @@ macro_rules! mod_key {
         concat!("ctrl-", $key)
     };
 }
+
+#[cfg(test)]
+mod ui_tests;
 
 const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp";
 
@@ -86,11 +90,15 @@ pub fn bind_keys(cx: &mut App) {
             Some(shortcut_help::KEY_CONTEXT),
         ),
     ]);
-    cx.bind_keys([KeyBinding::new(
-        "escape",
-        CloseProcess,
-        Some(process_panel::KEY_CONTEXT),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseProcess, Some(process_panel::KEY_CONTEXT)),
+        KeyBinding::new(
+            mod_key!("enter"),
+            RunProcess,
+            Some(process_panel::KEY_CONTEXT),
+        ),
+        KeyBinding::new(mod_key!("z"), UndoLastRun, Some(process_panel::KEY_CONTEXT)),
+    ]);
     let tag_context = Some(tag_input::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("enter", tag_input::Submit, tag_context),

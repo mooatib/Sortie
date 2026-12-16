@@ -44,5 +44,7 @@ actions!(
         ToggleShortcutHelp,
         CloseShortcutHelp,
         ToggleTheme,
+        RunProcess,
+        UndoLastRun,
     ]
 );
