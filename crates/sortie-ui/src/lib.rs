@@ -6,6 +6,7 @@ mod process_panel;
 mod right_panel;
 mod shortcut_help;
 mod tag_input;
+mod theme;
 mod viewer;
 mod workspace;
 
@@ -74,6 +75,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
+        KeyBinding::new(mod_key!("t"), ToggleTheme, context),
         KeyBinding::new("?", ToggleShortcutHelp, context),
     ]);
     cx.bind_keys([

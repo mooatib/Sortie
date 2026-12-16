@@ -1,6 +1,7 @@
-use gpui::{FocusHandle, div, prelude::*, px, rgb};
+use gpui::{FocusHandle, div, prelude::*, px};
 
 use crate::i18n::{Language, Text};
+use crate::theme::Palette;
 
 pub const KEY_CONTEXT: &str = "ShortcutHelp";
 
@@ -51,17 +52,25 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
     (Text::ProcessTitle, &[("Ctrl/Cmd + E", Text::DescProcess)]),
     (
         Text::SectionGeneral,
-        &[("?", Text::DescHelp), ("Escape", Text::DescEscape)],
+        &[
+            ("?", Text::DescHelp),
+            ("Ctrl/Cmd + T", Text::DescTheme),
+            ("Escape", Text::DescEscape),
+        ],
     ),
 ];
 
-pub fn overlay(focus: &FocusHandle, language: Language) -> impl IntoElement {
+pub fn overlay(focus: &FocusHandle, language: Language, palette: Palette) -> impl IntoElement {
     let sections = SECTIONS.iter().map(|(title, rows)| {
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_color(rgb(0x888888)).child(title.get(language)))
+            .child(
+                div()
+                    .text_color(palette.text_subtle)
+                    .child(title.get(language)),
+            )
             .children(rows.iter().map(|(keys, description)| {
                 div()
                     .flex()
@@ -83,8 +92,8 @@ pub fn overlay(focus: &FocusHandle, language: Language) -> impl IntoElement {
         .flex_col()
         .gap_3()
         .p_3()
-        .bg(rgb(0x1e1e1e))
-        .text_color(rgb(0xdddddd))
+        .bg(palette.root_bg)
+        .text_color(palette.text)
         .child(
             div()
                 .flex()
@@ -94,7 +103,7 @@ pub fn overlay(focus: &FocusHandle, language: Language) -> impl IntoElement {
                 .child(div().text_lg().child(Text::ShortcutsTitle.get(language)))
                 .child(
                     div()
-                        .text_color(rgb(0x888888))
+                        .text_color(palette.text_subtle)
                         .child(Text::ShortcutsClose.get(language)),
                 ),
         )

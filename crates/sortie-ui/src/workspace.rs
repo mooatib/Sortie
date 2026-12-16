@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, PathPromptOptions, Subscription, Task, Window, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
 use sortie_core::recover_interrupted;
@@ -18,13 +18,14 @@ use crate::actions::{
     SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
     SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
     ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleShortcutHelp, ToggleSubfolders, ZoomIn, ZoomOut, ZoomToActual,
+    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
 use crate::i18n::{Language, Text, fill};
 use crate::process_panel::{CloseRequested, ProcessPanel};
 use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
+use crate::theme::{Mode, Palette};
 use crate::viewer::ViewerView;
 use crate::{left_panel, right_panel};
 
@@ -69,6 +70,7 @@ impl SortieWindow {
         db_path: Option<PathBuf>,
         thumbnail_dir: Option<PathBuf>,
     ) -> Self {
+        cx.set_global(Mode::from_appearance(window.appearance()));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -559,6 +561,7 @@ fn save_changes(
 impl Render for SortieWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
+        let palette = Palette::current(cx);
         let (selected, summary) = {
             let list = self.list.read(cx);
             (list.selected().cloned(), list.selection_summary())
@@ -579,8 +582,8 @@ impl Render for SortieWindow {
             .flex()
             .flex_row()
             .size_full()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xdddddd))
+            .bg(palette.root_bg)
+            .text_color(palette.text)
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
                 this.open_folder(window, cx);
             }))
@@ -595,6 +598,11 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
+            }))
+            .on_action(cx.listener(|_this, _: &ToggleTheme, _window, cx| {
+                let next = Mode::current(cx).toggled();
+                cx.set_global(next);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_next(cx));
@@ -704,7 +712,7 @@ impl Render for SortieWindow {
                             .h(px(strip_height))
                             .w_full()
                             .border_t_1()
-                            .border_color(rgb(0x333333))
+                            .border_color(palette.divider)
                             .child(self.list.clone()),
                     ),
             )
@@ -717,7 +725,11 @@ impl Render for SortieWindow {
             ))
             .children(self.process.clone())
             .when(self.shortcut_help, |root| {
-                root.child(shortcut_help::overlay(&self.shortcut_help_focus, language))
+                root.child(shortcut_help::overlay(
+                    &self.shortcut_help_focus,
+                    language,
+                    palette,
+                ))
             })
     }
 }

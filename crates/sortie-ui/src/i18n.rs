@@ -140,6 +140,7 @@ pub enum Text {
     DescClipboard,
     DescProcess,
     DescHelp,
+    DescTheme,
     DescEscape,
     ProcessTitle,
     PresetDateTag,
@@ -446,6 +447,11 @@ impl Text {
                 language,
                 "Show or hide this list",
                 "Afficher ou masquer cette liste",
+            ),
+            Self::DescTheme => pick(
+                language,
+                "Switch between light and dark theme",
+                "Basculer entre le thème clair et le thème sombre",
             ),
             Self::DescEscape => pick(
                 language,
@@ -761,6 +767,7 @@ mod tests {
         Text::DescClipboard,
         Text::DescProcess,
         Text::DescHelp,
+        Text::DescTheme,
         Text::DescEscape,
         Text::ProcessTitle,
         Text::PresetDateTag,

@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::i18n::{Language, Text};
+use crate::theme::Palette;
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, Modifiers, ObjectFit, RenderImage, ScrollStrategy,
-    Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rgb,
-    uniform_list,
+    ClickEvent, Context, Div, EventEmitter, Hsla, Modifiers, ObjectFit, RenderImage,
+    ScrollStrategy, Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img,
+    prelude::*, px, uniform_list,
 };
 use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
@@ -500,6 +501,7 @@ impl FileListView {
 
     fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let language = Language::current(cx);
+        let palette = Palette::current(cx);
         let rows = self.session.rows();
         range
             .filter_map(|position| {
@@ -517,9 +519,9 @@ impl FileListView {
                     .px_2()
                     .text_sm()
                     .cursor_pointer()
-                    .when(state.selected, |item| item.bg(rgb(0x2d4f7c)))
-                    .when(state.cursor, |item| item.bg(rgb(0x3a6199)))
-                    .hover(|item| item.bg(rgb(0x2a2a2a)))
+                    .when(state.selected, |item| item.bg(palette.selection))
+                    .when(state.cursor, |item| item.bg(palette.cursor))
+                    .hover(|item| item.bg(palette.row_hover))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                         this.click_position(position, event.modifiers(), cx);
                     }))
@@ -545,12 +547,12 @@ impl FileListView {
                             .child(
                                 div()
                                     .w(px(50.))
-                                    .text_color(rgb(badges.decision_color()))
+                                    .text_color(badges.decision_color(palette))
                                     .child(badges.decision_label(language)),
                             )
-                            .child(badges.rating_text())
-                            .child(label_dot(badges.label))
-                            .child(badges.tags_text()),
+                            .child(badges.rating_text(palette))
+                            .child(label_dot(badges.label, palette))
+                            .child(badges.tags_text(palette)),
                     )
                     .child(
                         div()
@@ -609,6 +611,7 @@ impl FileListView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let language = Language::current(cx);
+        let palette = Palette::current(cx);
         let body = match image {
             Some(image) => img(image)
                 .size_full()
@@ -621,7 +624,7 @@ impl FileListView {
                 .justify_center()
                 .p_1()
                 .text_xs()
-                .text_color(rgb(0x777777))
+                .text_color(palette.text_dim)
                 .overflow_hidden()
                 .child(if self.thumbs_failed.contains(&entry.path) {
                     entry.extension_lossy().to_uppercase()
@@ -637,13 +640,13 @@ impl FileListView {
             .h(px(TILE_SIZE))
             .flex_none()
             .overflow_hidden()
-            .bg(rgb(0x161616))
+            .bg(palette.well_bg)
             .border_2()
-            .border_color(rgb(match (state.cursor, state.selected) {
-                (true, _) => 0x9cc8ff,
-                (false, true) => 0x4a86d0,
-                (false, false) => 0x2a2a2a,
-            }))
+            .border_color(match (state.cursor, state.selected) {
+                (true, _) => palette.tile_border_cursor,
+                (false, true) => palette.accent,
+                (false, false) => palette.tile_border,
+            })
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                 this.click_position(position, event.modifiers(), cx);
@@ -660,9 +663,9 @@ impl FileListView {
                     .items_center()
                     .gap_1()
                     .text_xs()
-                    .bg(rgb(0x000000))
-                    .child(label_dot(badges.label))
-                    .child(badges.rating_text()),
+                    .bg(palette.overlay_bg)
+                    .child(label_dot(badges.label, palette))
+                    .child(badges.rating_text(palette)),
             )
             .child(
                 div()
@@ -671,8 +674,8 @@ impl FileListView {
                     .left_0()
                     .px_1()
                     .text_xs()
-                    .bg(rgb(0x000000))
-                    .child(badges.tags_text()),
+                    .bg(palette.overlay_bg)
+                    .child(badges.tags_text(palette)),
             )
             .child(
                 div()
@@ -681,8 +684,8 @@ impl FileListView {
                     .right_0()
                     .px_1()
                     .text_xs()
-                    .bg(rgb(0x000000))
-                    .text_color(rgb(badges.decision_color()))
+                    .bg(palette.overlay_bg)
+                    .text_color(badges.decision_color(palette))
                     .child(badges.decision_label(language)),
             )
     }
@@ -699,13 +702,14 @@ impl FileListView {
             (true, SortOrder::Ascending) => " ▲",
             (true, SortOrder::Descending) => " ▼",
         };
+        let palette = Palette::current(cx);
         let cell = div()
             .id(label)
             .flex()
             .items_center()
             .h_full()
             .cursor_pointer()
-            .hover(|cell| cell.text_color(rgb(0xffffff)))
+            .hover(|cell| cell.text_color(palette.text_hover))
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.sort_by(key, cx);
             }))
@@ -751,45 +755,45 @@ impl RowBadges {
         }
     }
 
-    fn decision_color(self) -> u32 {
+    fn decision_color(self, palette: Palette) -> Hsla {
         match self.decision {
-            Decision::Keep => 0x58b368,
-            Decision::Reject => 0xd96c6c,
-            Decision::Undecided => 0x777777,
+            Decision::Keep => palette.decision_keep,
+            Decision::Reject => palette.decision_reject,
+            Decision::Undecided => palette.decision_undecided,
         }
     }
 
-    fn rating_text(self) -> Div {
+    fn rating_text(self, palette: Palette) -> Div {
         div()
-            .text_color(rgb(0xe0b030))
+            .text_color(palette.rating)
             .child("★".repeat(usize::from(self.rating.stars())))
     }
 
-    fn tags_text(self) -> Div {
+    fn tags_text(self, palette: Palette) -> Div {
         let text = if self.tag_count == 0 {
             String::new()
         } else {
             format!("#{}", self.tag_count)
         };
-        div().text_color(rgb(0x9aa7b8)).child(text)
+        div().text_color(palette.text_tags).child(text)
     }
 }
 
-fn label_color(label: Label) -> Option<u32> {
+fn label_color(label: Label, palette: Palette) -> Option<Hsla> {
     match label {
         Label::None => None,
-        Label::Red => Some(0xd9534f),
-        Label::Yellow => Some(0xe0b030),
-        Label::Green => Some(0x58b368),
-        Label::Blue => Some(0x4a86d0),
-        Label::Purple => Some(0x9b6bd0),
+        Label::Red => Some(palette.label_red),
+        Label::Yellow => Some(palette.label_yellow),
+        Label::Green => Some(palette.label_green),
+        Label::Blue => Some(palette.label_blue),
+        Label::Purple => Some(palette.label_purple),
     }
 }
 
-pub fn label_dot(label: Label) -> Div {
+pub fn label_dot(label: Label, palette: Palette) -> Div {
     let dot = div().size(px(10.)).flex_none();
-    match label_color(label) {
-        Some(color) => dot.bg(rgb(color)),
+    match label_color(label, palette) {
+        Some(color) => dot.bg(color),
         None => dot,
     }
 }
@@ -800,13 +804,14 @@ impl Render for FileListView {
             let _ = window.drop_image(image);
         }
         let lang = Language::current(cx);
+        let palette = Palette::current(cx);
 
         let toggle = div()
             .id("toggle-view-mode")
             .px_2()
             .cursor_pointer()
-            .text_color(rgb(0xbbbbbb))
-            .hover(|b| b.text_color(rgb(0xffffff)))
+            .text_color(palette.text_toggle)
+            .hover(|b| b.text_color(palette.text_hover))
             .on_click(cx.listener(|this, _event, _window, cx| this.toggle_view_mode(cx)))
             .child(match self.mode {
                 ViewMode::List => Text::ViewGrid.get(lang),
@@ -821,9 +826,9 @@ impl Render for FileListView {
             .px_2()
             .items_center()
             .text_sm()
-            .text_color(rgb(0x999999))
+            .text_color(palette.text_muted)
             .border_b_1()
-            .border_color(rgb(0x333333));
+            .border_color(palette.divider);
         let header = match self.mode {
             ViewMode::List => header
                 .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
