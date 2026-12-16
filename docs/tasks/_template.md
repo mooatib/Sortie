@@ -9,7 +9,7 @@ One or two sentences: what should work when this task is done.
 
 ## May touch
 
-- `crates/...`
+- `core/...`, `ui/...`, `app/...`
 
 ## Must not touch
 

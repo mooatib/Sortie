@@ -16,13 +16,13 @@ Stack: Rust + GPUI. Agent-assisted development; the maintainer is new to Rust.
 
 Cargo workspace with a hard split between logic and UI:
 
-- `crates/sortie-core`: all product logic. **Must not depend on GPUI** or any UI crate.
+- `core`: all product logic. **Must not depend on GPUI** or any UI crate.
   - folder scanning, file metadata
   - tag model and storage (SQLite via `rusqlite`; files are re-linked after external moves by a stable file ID or content hash)
   - sort/organize rules
   - operation journal (see Safety)
-- `crates/sortie-ui`: GPUI views, actions and keybindings. Thin: renders state and dispatches commands into core. No business logic here.
-- `crates/sortie-app` (optional): the binary that wires the two together.
+- `ui`: GPUI views, actions and keybindings. Thin: renders state and dispatches commands into core. No business logic here.
+- `app` (optional): the binary that wires the two together.
 
 If you are unsure where code belongs: if it can be tested without opening a window, it goes in `sortie-core`.
 
@@ -74,7 +74,7 @@ cargo test --workspace
 
 Also: new core logic has unit tests, new file operations have undo tests, and the app builds with `cargo build`.
 
-UI changes include `#[gpui::test]` tests (in `crates/sortie-ui/src/ui_tests/`) that drive new actions and flows by keystroke or action. Tests never use the real OS trash (`TrashChoice::Folder`).
+UI changes include `#[gpui::test]` tests (in `ui/src/ui_tests/`) that drive new actions and flows by keystroke or action. Tests never use the real OS trash (`TrashChoice::Folder`).
 
 ## How to work
 

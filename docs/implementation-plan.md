@@ -23,7 +23,7 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 ## Phase A — Foundation
 
 ### Step 0. Scaffold
-- Cargo workspace: `crates/sortie-core`, `crates/sortie-ui`, `crates/sortie-app`.
+- Cargo workspace: `core`, `ui`, `app`.
 - GPUI as a git dependency pinned by `rev`; `Cargo.lock` committed.
 - GPL-3.0 `LICENSE`, `CONTRIBUTING.md` stub.
 - CI matrix on Windows, macOS, Linux: fmt, clippy, test, build.
