@@ -74,7 +74,7 @@ cargo test --workspace
 
 Also: new core logic has unit tests, new file operations have undo tests, and the app builds with `cargo build`.
 
-UI changes include `#[gpui::test]` tests (in `ui/src/ui_tests/`) that drive new actions and flows by keystroke or action. Tests never use the real OS trash (`TrashChoice::Folder`).
+UI changes include `#[gpui::test]` tests (in `ui/src/tests/`) that drive new actions and flows by keystroke or action. Tests never use the real OS trash (`TrashChoice::Folder`).
 
 ## How to work
 
