@@ -36,7 +36,7 @@ macro_rules! mod_key {
 }
 
 #[cfg(test)]
-mod ui_tests;
+mod tests;
 
 const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp";
 
