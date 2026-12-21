@@ -30,6 +30,44 @@ fn jpgs_under(dir: &Path) -> usize {
 }
 
 #[gpui::test]
+fn escape_is_ignored_while_a_run_is_in_progress(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    fs::create_dir_all(&fx.out).expect("out dir");
+    let (view, vcx) = open_window(cx, &fx);
+
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_keystrokes("p");
+    settle(vcx);
+    vcx.simulate_keystrokes("secondary-e");
+    settle(vcx);
+    let choose = vcx
+        .debug_bounds("process-choose-target")
+        .expect("choose-target button is laid out");
+    vcx.simulate_click(choose.center(), Modifiers::none());
+    settle(vcx);
+    let out = fx.out.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![out]));
+    settle(vcx);
+
+    vcx.simulate_keystrokes("secondary-enter");
+    let panel = view.read_with(vcx, |this, _| this.process().cloned());
+    let panel = panel.expect("panel is open");
+    assert!(panel.read_with(vcx, |panel, _| panel.busy()));
+
+    vcx.simulate_keystrokes("escape");
+    let still_open = view.read_with(vcx, |this, _| this.process().is_some());
+    assert!(still_open, "escape must not close the panel mid-run");
+
+    settle(vcx);
+    assert_eq!(jpgs_under(&fx.out), 2, "the run must complete");
+    assert!(!panel.read_with(vcx, |panel, _| panel.busy()));
+
+    vcx.simulate_keystrokes("escape");
+    let closed = view.read_with(vcx, |this, _| this.process().is_none());
+    assert!(closed, "escape closes the panel once the run is done");
+}
+
+#[gpui::test]
 fn copy_run_then_undo(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg", "b.jpg"]);
     fs::create_dir_all(&fx.out).expect("out dir");
