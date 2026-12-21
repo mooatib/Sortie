@@ -105,6 +105,8 @@ fn find_undoable_run(db_path: &Path) -> Option<i64> {
 
 pub struct CloseRequested;
 
+pub struct SourcesChanged;
+
 pub struct ProcessPanel {
     root: PathBuf,
     items: Vec<PlanItem>,
@@ -122,10 +124,13 @@ pub struct ProcessPanel {
     undo_target: Option<i64>,
     plan_consumed: bool,
     sources_moved: bool,
+    items_epoch: u64,
     focus: FocusHandle,
 }
 
 impl EventEmitter<CloseRequested> for ProcessPanel {}
+
+impl EventEmitter<SourcesChanged> for ProcessPanel {}
 
 impl Focusable for ProcessPanel {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -158,6 +163,7 @@ impl ProcessPanel {
             undo_target: None,
             plan_consumed: false,
             sources_moved: false,
+            items_epoch: 0,
             focus: cx.focus_handle(),
         };
         panel.load_dates(cx);
@@ -165,8 +171,26 @@ impl ProcessPanel {
         panel
     }
 
+    pub fn set_items(
+        &mut self,
+        items: Vec<PlanItem>,
+        rejects: Vec<PlanItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.items = items;
+        self.rejects = rejects;
+        self.items_epoch += 1;
+        self.dates_ready = false;
+        self.generation += 1;
+        self.plan = None;
+        self.plan_consumed = false;
+        self.load_dates(cx);
+        cx.notify();
+    }
+
     fn load_dates(&self, cx: &mut Context<Self>) {
         let mut items = self.items.clone();
+        let epoch = self.items_epoch;
         cx.spawn(async move |this, cx| {
             let items = cx
                 .background_spawn(async move {
@@ -183,6 +207,9 @@ impl ProcessPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if epoch != this.items_epoch {
+                    return;
+                }
                 this.items = items;
                 this.dates_ready = true;
                 this.replan(cx);
@@ -327,6 +354,9 @@ impl ProcessPanel {
                 if run_generation == self.generation && moved {
                     self.sources_moved = true;
                 }
+                if moved {
+                    cx.emit(SourcesChanged);
+                }
                 if run_generation == self.generation {
                     self.plan_consumed = true;
                 }
@@ -358,10 +388,14 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let restored = result.is_ok();
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
                 };
+                if restored {
+                    cx.emit(SourcesChanged);
+                }
                 this.run = RunStatus::Idle;
                 this.sources_moved = false;
                 this.refresh_undo_target(cx);
