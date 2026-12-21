@@ -97,5 +97,21 @@ fn stream_and_verify(
             .open(destination)
             .and_then(|file| file.set_modified(modified));
     }
+    let permissions = input.metadata().map_err(CopyError::Source)?.permissions();
+    fs::set_permissions(destination, permissions).map_err(CopyError::Destination)?;
+    sync_parent_folder(destination).map_err(CopyError::Destination)?;
     Ok(CopyOutcome { size, hash })
+}
+
+#[cfg(unix)]
+fn sync_parent_folder(destination: &Path) -> io::Result<()> {
+    match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => File::open(parent)?.sync_all(),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_folder(_destination: &Path) -> io::Result<()> {
+    Ok(())
 }

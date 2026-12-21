@@ -34,7 +34,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **A hard crash mid-copy can leave a partial file.** Recovery never trashes a file it cannot prove it created, so the partial destination stays and the op is marked failed. Fix: journal a "created" state after `create_new` succeeds, so recovery can safely remove only files it provably made.
 - **`OsTrash` is untested against the real trash.** Tests use a fake. Fix: try Undo by hand on Windows, macOS and Linux, including external drives.
 - **Run, Cancel and Undo were not seen working in a window**, and the Process panel has no UI tests (including the plan-generation guard).
-- **Copies keep the source's modified time but not its permissions**, and the destination folder is not fsynced.
 
 ## From Move and Organize in place (Phase D step 9c, PR #20)
 

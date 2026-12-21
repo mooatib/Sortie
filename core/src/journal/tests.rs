@@ -1234,3 +1234,37 @@ fn a_source_sidecar_that_changed_since_planning_is_refused() {
     assert!(!setup.out("a.xmp").exists());
     assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn copy_preserves_the_source_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o640)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let mode = fs::metadata(&target).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_of_a_read_only_source_keeps_its_time_and_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open")
+        .set_modified(past)
+        .expect("set mtime");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o400)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let meta = fs::metadata(&target).expect("meta");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o400);
+    assert_eq!(meta.modified().expect("mtime"), past);
+}
