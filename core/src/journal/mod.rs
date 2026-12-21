@@ -18,7 +18,7 @@ use crate::db::path_codec::{decode_path, encode_path};
 use crate::hash::QuickHash;
 use crate::plan::OperationPlan;
 
-pub use copy::{CopyError, CopyOutcome, copy_file, hash_file};
+pub use copy::{CopyError, CopyOutcome, copy_file, copy_file_with, hash_file};
 pub use model::{JournalKind, JournalOp, OpState, RunState};
 pub use mv::{MoveError, MoveOutcome, move_file};
 pub use recover::{RecoverError, RecoverReport, recover_interrupted};
@@ -113,6 +113,10 @@ impl<'a> Journal<'a> {
 
     pub fn mark_started(&self, op_id: i64) -> Result<(), JournalError> {
         self.set_state(op_id, OpState::Started)
+    }
+
+    pub fn mark_created(&self, op_id: i64) -> Result<(), JournalError> {
+        self.set_state(op_id, OpState::Created)
     }
 
     pub fn mark_done(&self, op_id: i64, size: u64, hash: &QuickHash) -> Result<(), JournalError> {
