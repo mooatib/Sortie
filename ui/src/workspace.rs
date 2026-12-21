@@ -6,11 +6,11 @@ use gpui::{
     prelude::*, px,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
-use sortie_core::recover_interrupted;
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
 };
+use sortie_core::{InstanceLock, recover_interrupted};
 
 use crate::actions::{
     ClearLabel, CloseShortcutHelp, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel,
@@ -58,6 +58,7 @@ pub struct SortieWindow {
     shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
     _quit_hook: Subscription,
+    _instance_lock: Option<InstanceLock>,
     _selection_hook: Subscription,
     _tag_input_hook: Subscription,
     _tag_focus_hook: Subscription,
@@ -87,13 +88,30 @@ impl SortieWindow {
         });
 
         if let Some(path) = db_path.clone() {
-            cx.background_spawn(async move {
-                let recovered = db::open(&path)
-                    .map_err(|err| err.to_string())
-                    .and_then(|conn| recover_interrupted(&conn).map_err(|err| err.to_string()));
-                if let Err(message) = recovered {
-                    eprintln!("could not recover interrupted runs: {message}");
-                }
+            cx.spawn(async move |this, cx| {
+                let lock = cx
+                    .background_spawn(async move {
+                        match InstanceLock::try_acquire(&path) {
+                            Ok(Some(lock)) => {
+                                let recovered = db::open(&path)
+                                    .map_err(|err| err.to_string())
+                                    .and_then(|conn| {
+                                        recover_interrupted(&conn).map_err(|err| err.to_string())
+                                    });
+                                if let Err(message) = recovered {
+                                    eprintln!("could not recover interrupted runs: {message}");
+                                }
+                                Some(lock)
+                            }
+                            Ok(None) => None,
+                            Err(err) => {
+                                eprintln!("could not take the instance lock: {err}");
+                                None
+                            }
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, _cx| this._instance_lock = lock);
             })
             .detach();
         }
@@ -146,6 +164,7 @@ impl SortieWindow {
             shortcut_help_focus: cx.focus_handle(),
             focus,
             _quit_hook: quit_hook,
+            _instance_lock: None,
             _selection_hook: selection_hook,
             _tag_input_hook: tag_input_hook,
             _tag_focus_hook: tag_focus_hook,
