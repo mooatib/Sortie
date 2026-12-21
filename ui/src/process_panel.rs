@@ -44,8 +44,12 @@ enum RunStatus {
     Running {
         cancel: CancelFlag,
         progress: Option<Progress>,
+        strategy: Strategy,
     },
-    Finished(RunReport),
+    Finished {
+        report: RunReport,
+        strategy: Strategy,
+    },
     Failed(String),
 }
 
@@ -218,6 +222,16 @@ impl ProcessPanel {
         .detach();
     }
 
+    #[cfg(test)]
+    pub(crate) fn finished_head(&self, language: Language) -> Option<String> {
+        match &self.run {
+            RunStatus::Finished { report, strategy } => {
+                Some(past_word(*strategy, report.done, language).to_string())
+            }
+            _ => None,
+        }
+    }
+
     fn busy(&self) -> bool {
         matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
     }
@@ -258,9 +272,11 @@ impl ProcessPanel {
         let language = Language::current(cx);
         let trash = TrashChoice::current(cx);
         let cancel = CancelFlag::new();
+        let strategy = self.settings.strategy;
         self.run = RunStatus::Running {
             cancel: cancel.clone(),
             progress: None,
+            strategy,
         };
         self.undo = UndoStatus::Idle;
         cx.notify();
@@ -316,10 +332,14 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                let strategy = match &self.run {
+                    RunStatus::Running { strategy, .. } => *strategy,
+                    _ => self.settings.strategy,
+                };
                 let did_work =
                     matches!(&result, Ok(report) if report.done > 0 || report.sidecars > 0);
                 match result {
-                    Ok(report) => self.run = RunStatus::Finished(report),
+                    Ok(report) => self.run = RunStatus::Finished { report, strategy },
                     Err(message) => self.run = RunStatus::Failed(message),
                 }
                 let moved =
@@ -526,26 +546,26 @@ impl ProcessPanel {
         }
         section = match &self.run {
             RunStatus::Idle => section,
-            RunStatus::Running { progress, .. } => {
-                section.child(div().text_sm().child(match progress {
-                    Some(p) => fill(
-                        Text::RunProgress.get(language),
-                        &[
-                            ("verb", strategy_verb(self.settings.strategy, language)),
-                            ("done", &(p.finished + 1).to_string()),
-                            ("total", &p.total.to_string()),
-                            ("current", &p.current.display().to_string()),
-                        ],
-                    ),
-                    None => Text::Starting.get(language).to_string(),
-                }))
-            }
-            RunStatus::Finished(report) => {
+            RunStatus::Running {
+                progress, strategy, ..
+            } => section.child(div().text_sm().child(match progress {
+                Some(p) => fill(
+                    Text::RunProgress.get(language),
+                    &[
+                        ("verb", strategy_verb(*strategy, language)),
+                        ("done", &(p.finished + 1).to_string()),
+                        ("total", &p.total.to_string()),
+                        ("current", &p.current.display().to_string()),
+                    ],
+                ),
+                None => Text::Starting.get(language).to_string(),
+            })),
+            RunStatus::Finished { report, strategy } => {
                 let head = format!(
                     "{} {} {}, {} {} {}, {} {}{}",
                     report.done,
                     plural(report.done, Text::FileOne, Text::FileMany, language),
-                    past_word(self.settings.strategy, report.done, language),
+                    past_word(*strategy, report.done, language),
                     report.sidecars,
                     plural(
                         report.sidecars,
@@ -638,6 +658,7 @@ impl ProcessPanel {
             let active = self.settings.strategy == strategy;
             strategy_row = strategy_row.child(
                 button(palette, id, label)
+                    .debug_selector(|| format!("process-{id}"))
                     .when(active, |b| b.bg(palette.selection))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_strategy(strategy, cx);
