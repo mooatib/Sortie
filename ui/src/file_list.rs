@@ -25,6 +25,8 @@ const ROW_HEIGHT: f32 = 24.0;
 const DECISION_WIDTH: f32 = 190.0;
 
 const MODIFIED_WIDTH: f32 = 170.0;
+const SIZE_WIDTH: f32 = 90.0;
+const TYPE_WIDTH: f32 = 70.0;
 
 const TILE_SIZE: f32 = 112.0;
 
@@ -531,7 +533,7 @@ impl FileListView {
                             .truncate()
                             .child(row.entry.name_lossy().into_owned()),
                     )
-                    .child(div().w(px(90.)).child(format_size(row.entry.size)))
+                    .child(div().w(px(SIZE_WIDTH)).child(format_size(row.entry.size)))
                     .child(
                         div()
                             .w(px(70.))
@@ -705,6 +707,7 @@ impl FileListView {
         let palette = Palette::current(cx);
         let cell = div()
             .id(label)
+            .debug_selector(|| format!("header-{label}"))
             .flex()
             .items_center()
             .h_full()
@@ -832,8 +835,8 @@ impl Render for FileListView {
         let header = match self.mode {
             ViewMode::List => header
                 .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
-                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(90.), cx))
-                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(70.), cx))
+                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(SIZE_WIDTH), cx))
+                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(TYPE_WIDTH), cx))
                 .child(div().w(px(DECISION_WIDTH)).child(Text::Decision.get(lang)))
                 .child(self.header_cell(
                     Text::ModifiedUtc.get(lang),
@@ -843,8 +846,14 @@ impl Render for FileListView {
                 )),
             ViewMode::Grid => header
                 .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
-                .child(self.header_cell(Text::Modified.get(lang), SortKey::Modified, Some(90.), cx))
-                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(60.), cx)),
+                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(SIZE_WIDTH), cx))
+                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(TYPE_WIDTH), cx))
+                .child(self.header_cell(
+                    Text::ModifiedUtc.get(lang),
+                    SortKey::Modified,
+                    Some(MODIFIED_WIDTH),
+                    cx,
+                )),
         }
         .child(toggle);
 

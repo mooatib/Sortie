@@ -10,6 +10,7 @@ use crate::trash::TrashChoice;
 use crate::{SortieWindow, bind_keys};
 
 mod decisions;
+mod grid_header;
 mod overlays;
 mod process;
 mod selection;
