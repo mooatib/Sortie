@@ -129,6 +129,8 @@ pub enum SkipReason {
     SidecarUnreadable(String),
     #[error("the sidecar is shared with another file of the same name")]
     SidecarShared,
+    #[error("the sidecar name is taken by another planned file")]
+    SidecarNameTaken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,14 +222,14 @@ pub fn build_plan(
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();
     let mut sidecar_claims = sidecar::SidecarClaims::default();
+    let mut kept: Vec<(&PlanItem, PathBuf)> = Vec::new();
     for item in items {
         let rel = settings.pattern.render(&PatternInput {
             date: item.date,
             tags: &item.tags,
         });
-        let media = plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
-        if let (true, Some(media)) = (settings.write_sidecars, media) {
-            sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media);
+        if let Some(media) = plan_into(&mut plan, &mut claims, item, base.join(rel), kind) {
+            kept.push((item, media));
         }
     }
     if settings.move_rejected {
@@ -240,6 +242,11 @@ pub fn build_plan(
                 rejected_dir.clone(),
                 OpKind::Move,
             );
+        }
+    }
+    if settings.write_sidecars {
+        for (item, media) in kept {
+            sidecar::plan_sidecar(&mut plan, &claims, &mut sidecar_claims, item, media);
         }
     }
     Ok(plan)

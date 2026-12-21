@@ -876,6 +876,35 @@ fn collision_suffixed_destination_names_the_sidecar_after_it() {
 }
 
 #[test]
+fn sidecar_name_taken_by_a_planned_media_file_is_skipped_at_plan_time() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.xmp"]);
+    let items = [
+        rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
+        item(&src.join("a.xmp"), day(), &[]),
+    ];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 2);
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(plan.skipped.len(), 1);
+    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
+    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarNameTaken);
+}
+
+#[test]
+fn media_file_planned_before_its_clashing_sidecar_is_also_detected() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.xmp"]);
+    let items = [
+        item(&src.join("a.xmp"), day(), &[]),
+        rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
+    ];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarNameTaken);
+}
+
+#[test]
 fn shared_base_name_gives_one_sidecar_and_one_skip() {
     let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
     let items = [

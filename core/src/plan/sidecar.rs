@@ -83,6 +83,7 @@ fn build(item: &PlanItem, media: PathBuf, path: PathBuf) -> Result<PlannedSideca
 
 pub(super) fn plan_sidecar(
     plan: &mut OperationPlan,
+    file_claims: &collide::Claims,
     claims: &mut SidecarClaims,
     item: &PlanItem,
     media: PathBuf,
@@ -91,6 +92,13 @@ pub(super) fn plan_sidecar(
         return;
     }
     let path = sidecar_path(&media);
+    if file_claims.files.contains(&collide::key(&path)) {
+        plan.skipped.push(Skipped {
+            source: item.path.clone(),
+            reason: SkipReason::SidecarNameTaken,
+        });
+        return;
+    }
     if !claims.0.insert(collide::key(&path)) {
         plan.skipped.push(Skipped {
             source: item.path.clone(),
