@@ -27,6 +27,7 @@ pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverEr
             JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Move => recover_move(&journal, &op)?,
             JournalKind::Mkdir => recover_mkdir(&journal, &op)?,
+            JournalKind::SidecarMove => recover_move(&journal, &op)?,
             JournalKind::Sidecar => recover_sidecar(&journal, &op)?,
         };
         if completed {

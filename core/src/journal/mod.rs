@@ -87,6 +87,17 @@ impl<'a> Journal<'a> {
                 ])?;
                 seq += 1;
             }
+            for moved in &plan.sidecar_moves {
+                insert.execute(params![
+                    run_id,
+                    seq,
+                    JournalKind::SidecarMove.as_str(),
+                    encode_path(&moved.source),
+                    encode_path(&moved.destination),
+                    OpState::Planned.as_str(),
+                ])?;
+                seq += 1;
+            }
             for sidecar in &plan.sidecars {
                 insert.execute(params![
                     run_id,

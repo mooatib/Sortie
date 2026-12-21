@@ -45,7 +45,7 @@ pub fn undo_run(
     {
         let outcome = match op.kind {
             JournalKind::Copy => undo_copy(op, trash),
-            JournalKind::Move => undo_move(op, trash),
+            JournalKind::Move | JournalKind::SidecarMove => undo_move(op, trash),
             JournalKind::Mkdir => undo_mkdir(&op.destination),
             JournalKind::Sidecar => undo_sidecar(op, trash),
         };
