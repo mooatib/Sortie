@@ -14,7 +14,7 @@ use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::preview::{PreviewCache, neighbours};
 use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
-use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
+use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbStamp, ThumbnailDiskCache, grid};
 use sortie_core::{
     Decision, FileEntry, Filter, Label, Rating, Row, Selection, SelectionSummary, Session, SortKey,
     SortOrder,
@@ -61,7 +61,7 @@ pub struct FileListView {
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
     thumbs: PreviewCache<Arc<RenderImage>>,
-    thumb_keys: HashSet<PathBuf>,
+    thumb_keys: HashMap<PathBuf, ThumbStamp>,
     thumbs_in_flight: HashSet<PathBuf>,
     thumbs_failed: HashSet<PathBuf>,
     thumb_generation: u64,
@@ -85,7 +85,7 @@ impl FileListView {
             thumb_dir,
             cache_pruned: false,
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
-            thumb_keys: HashSet::new(),
+            thumb_keys: HashMap::new(),
             thumbs_in_flight: HashSet::new(),
             thumbs_failed: HashSet::new(),
             thumb_generation: 0,
@@ -404,7 +404,7 @@ impl FileListView {
         self.thumb_generation += 1;
         self.thumbs_in_flight.clear();
         self.thumbs_failed.clear();
-        for path in std::mem::take(&mut self.thumb_keys) {
+        for path in std::mem::take(&mut self.thumb_keys).into_keys() {
             if let Some(image) = self.thumbs.get(&path) {
                 self.to_drop.push(image.clone());
             }
@@ -413,7 +413,8 @@ impl FileListView {
     }
 
     fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
-        if self.thumbs.contains(&entry.path)
+        let current = self.thumb_keys.get(&entry.path) == Some(&ThumbStamp::of(entry));
+        if (current && self.thumbs.contains(&entry.path))
             || self.thumbs_in_flight.contains(&entry.path)
             || self.thumbs_failed.contains(&entry.path)
             || self.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT
@@ -434,7 +435,7 @@ impl FileListView {
                 .background_spawn(async move { make_thumbnail(&job_entry, disk.as_ref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_thumbnail(generation, entry.path, result, cx)
+                this.finish_thumbnail(generation, ThumbStamp::of(&entry), entry.path, result, cx)
             });
         })
         .detach();
@@ -443,6 +444,7 @@ impl FileListView {
     fn finish_thumbnail(
         &mut self,
         generation: u64,
+        stamp: ThumbStamp,
         path: PathBuf,
         result: ThumbResult,
         cx: &mut Context<Self>,
@@ -453,7 +455,7 @@ impl FileListView {
         self.thumbs_in_flight.remove(&path);
         match result {
             Ok((image, bytes)) => {
-                self.thumb_keys.insert(path.clone());
+                self.thumb_keys.insert(path.clone(), stamp);
                 let removed = self.thumbs.insert(path, image, bytes);
                 self.to_drop.extend(removed);
             }
