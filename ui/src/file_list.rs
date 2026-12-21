@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::i18n::{Language, Text};
 use crate::theme::Palette;
@@ -14,7 +15,9 @@ use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::preview::{PreviewCache, neighbours};
 use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
-use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
+use sortie_core::thumbnail::{
+    self, DEFAULT_MAX_SIDE, ThumbFailures, ThumbnailDiskCache, ThumbnailError, grid,
+};
 use sortie_core::{
     Decision, FileEntry, Filter, Label, Rating, Row, Selection, SelectionSummary, Session, SortKey,
     SortOrder,
@@ -42,7 +45,7 @@ pub enum ViewMode {
 
 const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
 
-type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
+type ThumbResult = Result<(Arc<RenderImage>, usize), ThumbnailError>;
 
 pub struct SelectionChanged;
 
@@ -63,7 +66,7 @@ pub struct FileListView {
     thumbs: PreviewCache<Arc<RenderImage>>,
     thumb_keys: HashSet<PathBuf>,
     thumbs_in_flight: HashSet<PathBuf>,
-    thumbs_failed: HashSet<PathBuf>,
+    thumbs_failed: ThumbFailures,
     thumb_generation: u64,
     to_drop: Vec<Arc<RenderImage>>,
 }
@@ -87,7 +90,7 @@ impl FileListView {
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
             thumb_keys: HashSet::new(),
             thumbs_in_flight: HashSet::new(),
-            thumbs_failed: HashSet::new(),
+            thumbs_failed: ThumbFailures::new(),
             thumb_generation: 0,
             to_drop: Vec::new(),
         }
@@ -415,13 +418,13 @@ impl FileListView {
     fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
         if self.thumbs.contains(&entry.path)
             || self.thumbs_in_flight.contains(&entry.path)
-            || self.thumbs_failed.contains(&entry.path)
+            || self.thumbs_failed.is_blocked(&entry.path, Instant::now())
             || self.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT
         {
             return;
         }
         if !thumbnail_supported(&entry.path) {
-            self.thumbs_failed.insert(entry.path.clone());
+            self.thumbs_failed.mark_permanent(&entry.path);
             return;
         }
         self.thumbs_in_flight.insert(entry.path.clone());
@@ -457,11 +460,27 @@ impl FileListView {
                 let removed = self.thumbs.insert(path, image, bytes);
                 self.to_drop.extend(removed);
             }
-            Err(()) => {
-                self.thumbs_failed.insert(path);
+            Err(error) => {
+                eprintln!("thumbnail failed: {error}");
+                let delay = self.thumbs_failed.record(&path, &error, Instant::now());
+                if let Some(delay) = delay {
+                    self.schedule_retry(generation, delay, cx);
+                }
             }
         }
         cx.notify();
+    }
+
+    fn schedule_retry(&mut self, generation: u64, delay: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.thumb_generation {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -626,7 +645,7 @@ impl FileListView {
                 .text_xs()
                 .text_color(palette.text_dim)
                 .overflow_hidden()
-                .child(if self.thumbs_failed.contains(&entry.path) {
+                .child(if self.thumbs_failed.has_failed(&entry.path) {
                     entry.extension_lossy().to_uppercase()
                 } else {
                     String::new()
@@ -896,13 +915,16 @@ fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> Thumb
     let thumb = match disk {
         Some(cache) => thumbnail::load(entry, DEFAULT_MAX_SIDE, cache),
         None => thumbnail::generate(&entry.path, DEFAULT_MAX_SIDE),
-    }
-    .map_err(|error| eprintln!("thumbnail failed: {error}"))?;
+    }?;
     let bytes = thumb.rgba.len();
     let mut rgba = thumb.rgba;
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let buffer = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba).ok_or(())?;
+    let buffer = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba).ok_or_else(|| {
+        ThumbnailError::InvalidBuffer {
+            path: entry.path.clone(),
+        }
+    })?;
     Ok((Arc::new(RenderImage::new([Frame::new(buffer)])), bytes))
 }
