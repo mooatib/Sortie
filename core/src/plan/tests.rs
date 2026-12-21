@@ -876,7 +876,7 @@ fn collision_suffixed_destination_names_the_sidecar_after_it() {
 }
 
 #[test]
-fn shared_base_name_gives_one_sidecar_and_one_skip() {
+fn shared_base_name_gives_one_sidecar_and_one_problem() {
     let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
     let items = [
         rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
@@ -887,9 +887,10 @@ fn shared_base_name_gives_one_sidecar_and_one_skip() {
     assert_eq!(plan.operations.len(), 2);
     assert_eq!(plan.sidecars.len(), 1);
     assert_eq!(plan.sidecars[0].media, dst.join("a.jpg"));
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.cr2"));
-    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarShared);
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.cr2"));
+    assert_eq!(plan.sidecar_problems[0].reason, SkipReason::SidecarShared);
 }
 
 #[test]
@@ -935,7 +936,7 @@ fn sidecar_next_to_the_source_is_merged_but_left_alone() {
 }
 
 #[test]
-fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
+fn malformed_existing_sidecar_becomes_a_sidecar_problem_and_the_media_still_moves() {
     let (_t, src, dst) = setup(&["a.jpg"]);
     fs::write(dst.join("a.xmp"), b"<broken").unwrap();
     let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
@@ -943,10 +944,11 @@ fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert_eq!(plan.operations.len(), 1);
     assert!(plan.sidecars.is_empty());
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.jpg"));
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }
@@ -961,8 +963,9 @@ fn a_linked_sidecar_is_not_touched() {
     let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert!(plan.sidecars.is_empty());
+    assert!(plan.skipped.is_empty());
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }

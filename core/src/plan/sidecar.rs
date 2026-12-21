@@ -92,7 +92,7 @@ pub(super) fn plan_sidecar(
     }
     let path = sidecar_path(&media);
     if !claims.0.insert(collide::key(&path)) {
-        plan.skipped.push(Skipped {
+        plan.sidecar_problems.push(Skipped {
             source: item.path.clone(),
             reason: SkipReason::SidecarShared,
         });
@@ -100,7 +100,7 @@ pub(super) fn plan_sidecar(
     }
     match build(item, media, path) {
         Ok(sidecar) => plan.sidecars.push(sidecar),
-        Err(reason) => plan.skipped.push(Skipped {
+        Err(reason) => plan.sidecar_problems.push(Skipped {
             source: item.path.clone(),
             reason,
         }),

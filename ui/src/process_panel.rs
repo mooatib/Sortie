@@ -10,8 +10,8 @@ use gpui::{
 use sortie_core::db;
 use sortie_core::{
     CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OutputSettings,
-    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Strategy, Trash,
-    UndoReport, build_plan, execute, read_metadata, undo_run,
+    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Skipped,
+    Strategy, Trash, UndoReport, build_plan, execute, read_metadata, undo_run,
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
@@ -864,6 +864,13 @@ fn summary_text(plan: &OperationPlan, language: Language) -> String {
         ));
     }
     parts.push(counted(Text::SkippedCount, plan.skipped.len(), language));
+    if !plan.sidecar_problems.is_empty() {
+        parts.push(counted(
+            Text::SidecarProblemsCount,
+            plan.sidecar_problems.len(),
+            language,
+        ));
+    }
     parts.join(", ")
 }
 
@@ -914,6 +921,63 @@ fn op_row(ix: usize, op: &PlannedOp, language: Language, palette: Palette) -> St
         )
 }
 
+fn problem_rows(
+    id: &'static str,
+    entries: &[Skipped],
+    language: Language,
+    palette: Palette,
+) -> Div {
+    let mut rows = div().flex().flex_col().px_2().text_sm();
+    for (ix, entry) in entries.iter().take(MAX_SKIPPED_SHOWN).enumerate() {
+        rows = rows.child(
+            div()
+                .id((id, ix))
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .child(entry.source.display().to_string()),
+                )
+                .child(
+                    div()
+                        .text_color(palette.warning)
+                        .child(skip_text(&entry.reason)),
+                ),
+        );
+    }
+    if entries.len() > MAX_SKIPPED_SHOWN {
+        rows = rows.child(div().text_color(palette.text_subtle).child(fill(
+            Text::MoreCount.get(language),
+            &[("count", &(entries.len() - MAX_SKIPPED_SHOWN).to_string())],
+        )));
+    }
+    rows
+}
+
+fn problem_section(
+    id: &'static str,
+    heading: Text,
+    count: usize,
+    rows: Div,
+    language: Language,
+    palette: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .max_h(px(160.))
+        .overflow_y_scroll()
+        .border_t_1()
+        .border_color(palette.divider)
+        .child(div().px_3().py_1().child(fill(
+            heading.get(language),
+            &[("count", &count.to_string())],
+        )))
+        .child(rows)
+}
+
 fn skip_text(reason: &SkipReason) -> String {
     reason.to_string()
 }
@@ -960,36 +1024,9 @@ impl Render for ProcessPanel {
                 let rows = cx.processor(move |this: &mut Self, range, _window, _cx| {
                     this.op_rows(range, &rows_plan, language, palette)
                 });
-                let mut skipped = div().flex().flex_col().px_2().text_sm();
-                for (ix, skip) in plan.skipped.iter().take(MAX_SKIPPED_SHOWN).enumerate() {
-                    skipped = skipped.child(
-                        div()
-                            .id(("skip", ix))
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .child(skip.source.display().to_string()),
-                            )
-                            .child(
-                                div()
-                                    .text_color(palette.warning)
-                                    .child(skip_text(&skip.reason)),
-                            ),
-                    );
-                }
-                if plan.skipped.len() > MAX_SKIPPED_SHOWN {
-                    skipped = skipped.child(div().text_color(palette.text_subtle).child(fill(
-                        Text::MoreCount.get(language),
-                        &[(
-                            "count",
-                            &(plan.skipped.len() - MAX_SKIPPED_SHOWN).to_string(),
-                        )],
-                    )));
-                }
+                let skipped = problem_rows("skip", &plan.skipped, language, palette);
+                let sidecar_problems =
+                    problem_rows("sidecar-problem", &plan.sidecar_problems, language, palette);
                 div()
                     .flex_1()
                     .min_h_0()
@@ -998,19 +1035,24 @@ impl Render for ProcessPanel {
                     .child(div().px_3().py_2().child(summary_text(plan, language)))
                     .child(uniform_list("process-ops", plan.operations.len(), rows).flex_1())
                     .when(!plan.skipped.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .id("process-skipped")
-                                .max_h(px(160.))
-                                .overflow_y_scroll()
-                                .border_t_1()
-                                .border_color(palette.divider)
-                                .child(div().px_3().py_1().child(fill(
-                                    Text::SkippedHeading.get(language),
-                                    &[("count", &plan.skipped.len().to_string())],
-                                )))
-                                .child(skipped),
-                        )
+                        col.child(problem_section(
+                            "process-skipped",
+                            Text::SkippedHeading,
+                            plan.skipped.len(),
+                            skipped,
+                            language,
+                            palette,
+                        ))
+                    })
+                    .when(!plan.sidecar_problems.is_empty(), |col| {
+                        col.child(problem_section(
+                            "process-sidecar-problems",
+                            Text::SidecarProblemsHeading,
+                            plan.sidecar_problems.len(),
+                            sidecar_problems,
+                            language,
+                            palette,
+                        ))
                     })
                     .into_any_element()
             }

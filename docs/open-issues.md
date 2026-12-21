@@ -65,7 +65,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **A crash while writing a sidecar can leave a hidden `.<name>.sortie-<id>.tmp` file** next to the target. Recovery marks the op failed and deliberately deletes nothing.
 - **Two items whose sidecar names clash with a planned media file name** (a media file called `x.xmp`) are not detected at plan time; execution refuses to overwrite and reports a failure.
 - **Merging never clears.** A removed tag, a rating set back to zero or a label set back to none does not clear the value already in an existing sidecar, and the reject marker (rating -1) is not written or removed.
-- **Sidecar problems are listed under skipped** while the media file's own operation still runs.
 - **Sidecar targets are matched case-sensitively and ownership is not checked.** A `A.XMP` on a case-sensitive disk is not seen as the target, and a sidecar owned by another user is merged as long as it can be read and replaced.
 - **A nested `rdf:Description` is left as it is.** Only top-level descriptions have their rating, label and subject merged.
 
