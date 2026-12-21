@@ -69,6 +69,3 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **Sidecar targets are matched case-sensitively and ownership is not checked.** A `A.XMP` on a case-sensitive disk is not seen as the target, and a sidecar owned by another user is merged as long as it can be read and replaced.
 - **A nested `rdf:Description` is left as it is.** Only top-level descriptions have their rating, label and subject merged.
 
-## From the UI test layout review
-
-- **Test-only code sits in production modules.** `TrashChoice::Folder`, its panicking `current()` and the `#[cfg(test)]` accessors in `ui/src/workspace.rs` (`shortcut_help_open`, `process`) exist only for the UI tests. Fix: hold the trash as an injected `Arc<dyn Trash>` global (the app installs `OsTrash`, tests install a folder-backed fake) so the `cfg(test)` branches in `ui/src/trash.rs` can go. Do it as its own change, then update the `TrashChoice::Folder` mention in CLAUDE.md.

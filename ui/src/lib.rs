@@ -15,6 +15,7 @@ use gpui::{App, KeyBinding};
 
 pub use actions::*;
 pub use i18n::Language;
+pub use trash::install_os_trash;
 pub use workspace::SortieWindow;
 
 #[cfg(target_os = "macos")]

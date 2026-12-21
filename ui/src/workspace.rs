@@ -53,8 +53,8 @@ pub struct SortieWindow {
     tag_input: Entity<TagInput>,
     info: Option<(PathBuf, Metadata)>,
     info_generation: u64,
-    process: Option<Entity<ProcessPanel>>,
-    shortcut_help: bool,
+    pub(crate) process: Option<Entity<ProcessPanel>>,
+    pub(crate) shortcut_help: bool,
     shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
     _quit_hook: Subscription,
@@ -537,16 +537,6 @@ impl SortieWindow {
 
     pub(crate) fn list(&self) -> &Entity<FileListView> {
         &self.list
-    }
-
-    #[cfg(test)]
-    pub(crate) fn shortcut_help_open(&self) -> bool {
-        self.shortcut_help
-    }
-
-    #[cfg(test)]
-    pub(crate) fn process(&self) -> Option<&Entity<ProcessPanel>> {
-        self.process.as_ref()
     }
 }
 

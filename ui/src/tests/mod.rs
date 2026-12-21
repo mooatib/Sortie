@@ -1,12 +1,14 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use sortie_core::{Trash, TrashError};
 use tempfile::TempDir;
 
 use crate::i18n::Language;
-use crate::trash::TrashChoice;
+use crate::trash::install_trash;
 use crate::{SortieWindow, bind_keys};
 
 mod decisions;
@@ -42,6 +44,22 @@ impl Fixture {
     }
 }
 
+struct FolderTrash {
+    bin: PathBuf,
+}
+
+impl Trash for FolderTrash {
+    fn trash(&self, path: &Path) -> Result<(), TrashError> {
+        fs::create_dir_all(&self.bin).map_err(|err| TrashError(err.to_string()))?;
+        let target = (0..)
+            .map(|index| self.bin.join(index.to_string()))
+            .find(|candidate| !candidate.exists())
+            .ok_or_else(|| TrashError("no free trash slot".to_string()))?;
+        fs::hard_link(path, &target).map_err(|err| TrashError(err.to_string()))?;
+        fs::remove_file(path).map_err(|err| TrashError(err.to_string()))
+    }
+}
+
 pub(crate) fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..30 {
         vcx.executor().advance_clock(Duration::from_millis(100));
@@ -56,7 +74,7 @@ pub(crate) fn open_window<'a>(
     let bin = fx.bin.clone();
     cx.update(|app| {
         app.set_global(Language::En);
-        app.set_global(TrashChoice::Folder(bin));
+        install_trash(app, Arc::new(FolderTrash { bin }));
         bind_keys(app);
     });
     let db = fx.db.clone();

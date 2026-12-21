@@ -13,7 +13,7 @@ fn shortcut_help_toggles_and_blocks_browsing(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("?");
     vcx.run_until_parked();
-    assert!(view.read_with(vcx, |this, _| this.shortcut_help_open()));
+    assert!(view.read_with(vcx, |this, _| this.shortcut_help));
 
     vcx.simulate_keystrokes("down");
     vcx.run_until_parked();
@@ -21,7 +21,7 @@ fn shortcut_help_toggles_and_blocks_browsing(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert!(!view.read_with(vcx, |this, _| this.shortcut_help_open()));
+    assert!(!view.read_with(vcx, |this, _| this.shortcut_help));
     vcx.simulate_keystrokes("down");
     vcx.run_until_parked();
     assert_ne!(list.read_with(vcx, |list, _| list.selected_path()), before);
@@ -33,9 +33,9 @@ fn process_panel_opens_and_escape_closes(cx: &mut TestAppContext) {
     let (view, vcx) = open_window(cx, &fx);
     vcx.simulate_keystrokes("secondary-e");
     vcx.run_until_parked();
-    assert!(view.read_with(vcx, |this, _| this.process().is_some()));
+    assert!(view.read_with(vcx, |this, _| this.process.is_some()));
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert!(view.read_with(vcx, |this, _| this.process().is_none()));
+    assert!(view.read_with(vcx, |this, _| this.process.is_none()));
 }
