@@ -127,6 +127,8 @@ pub enum SkipReason {
     NoFileName,
     #[error("the sidecar was not written: {0}")]
     SidecarUnreadable(String),
+    #[error("the sidecar belongs to another user")]
+    SidecarNotOwned,
     #[error("the sidecar is shared with another file of the same name")]
     SidecarShared,
 }

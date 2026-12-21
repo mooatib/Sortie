@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::{OperationPlan, PlanItem, PlannedSidecar, SidecarBase, SkipReason, Skipped, collide};
 use crate::tags::Label;
-use crate::xmp::{XmpMetadata, render_sidecar, sidecar_path};
+use crate::xmp::{XmpMetadata, existing_sidecar_path, render_sidecar};
 
 #[derive(Debug, Default)]
 pub(super) struct SidecarClaims(HashSet<String>);
@@ -22,14 +22,44 @@ fn metadata_of(item: &PlanItem) -> XmpMetadata {
     }
 }
 
-fn read_existing(path: &Path) -> Result<Option<Vec<u8>>, SkipReason> {
+#[cfg(unix)]
+fn current_owner() -> Option<u32> {
+    Some(rustix::process::geteuid().as_raw())
+}
+
+#[cfg(not(unix))]
+fn current_owner() -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+fn owner_of(meta: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.uid())
+}
+
+#[cfg(not(unix))]
+fn owner_of(_meta: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+pub(super) fn read_existing(
+    path: &Path,
+    owner: Option<u32>,
+) -> Result<Option<Vec<u8>>, SkipReason> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => {
             return Err(SkipReason::SidecarUnreadable(
                 "the sidecar is a link".to_string(),
             ));
         }
-        Ok(_) => {}
+        Ok(meta) => {
+            if let (Some(expected), Some(actual)) = (owner, owner_of(&meta))
+                && expected != actual
+            {
+                return Err(SkipReason::SidecarNotOwned);
+            }
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(SkipReason::SidecarUnreadable(err.to_string())),
     }
@@ -43,8 +73,12 @@ struct Base {
     kind: SidecarBase,
 }
 
-fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason> {
-    if let Some(bytes) = read_existing(target)? {
+fn choose_base(
+    target: &Path,
+    source_sidecar: &Path,
+    owner: Option<u32>,
+) -> Result<Base, SkipReason> {
+    if let Some(bytes) = read_existing(target, owner)? {
         let previous_hash = *blake3::hash(&bytes).as_bytes();
         return Ok(Base {
             existing: Some(bytes),
@@ -52,7 +86,7 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
         });
     }
     if source_sidecar != target
-        && let Some(bytes) = read_existing(source_sidecar)?
+        && let Some(bytes) = read_existing(source_sidecar, owner)?
     {
         let hash = *blake3::hash(&bytes).as_bytes();
         return Ok(Base {
@@ -69,8 +103,13 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
     })
 }
 
-fn build(item: &PlanItem, media: PathBuf, path: PathBuf) -> Result<PlannedSidecar, SkipReason> {
-    let base = choose_base(&path, &sidecar_path(&item.path))?;
+fn build(
+    item: &PlanItem,
+    media: PathBuf,
+    path: PathBuf,
+    owner: Option<u32>,
+) -> Result<PlannedSidecar, SkipReason> {
+    let base = choose_base(&path, &existing_sidecar_path(&item.path), owner)?;
     let content = render_sidecar(base.existing.as_deref(), &metadata_of(item))
         .map_err(|err| SkipReason::SidecarUnreadable(err.to_string()))?;
     Ok(PlannedSidecar {
@@ -90,7 +129,7 @@ pub(super) fn plan_sidecar(
     if !has_something_to_write(item) {
         return;
     }
-    let path = sidecar_path(&media);
+    let path = existing_sidecar_path(&media);
     if !claims.0.insert(collide::key(&path)) {
         plan.skipped.push(Skipped {
             source: item.path.clone(),
@@ -98,7 +137,7 @@ pub(super) fn plan_sidecar(
         });
         return;
     }
-    match build(item, media, path) {
+    match build(item, media, path, current_owner()) {
         Ok(sidecar) => plan.sidecars.push(sidecar),
         Err(reason) => plan.skipped.push(Skipped {
             source: item.path.clone(),

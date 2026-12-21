@@ -1005,3 +1005,43 @@ fn plan_item_takes_rating_and_label_from_the_row() {
     assert_eq!(items[0].rating.stars(), 5);
     assert_eq!(items[0].label, Label::Purple);
 }
+
+#[test]
+fn an_existing_sidecar_with_other_letter_case_is_the_merge_target() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    fs::write(
+        dst.join("a.XMP"),
+        b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/></x:xmpmeta>",
+    )
+    .unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.sidecars.len(), 1);
+    assert_eq!(plan.sidecars[0].path, dst.join("a.XMP"));
+    assert!(matches!(plan.sidecars[0].base, SidecarBase::Merge { .. }));
+}
+
+#[test]
+fn a_sidecar_owned_by_someone_else_is_not_read() {
+    let t = TempDir::new().unwrap();
+    let path = t.path().join("a.xmp");
+    fs::write(&path, b"<x/>").unwrap();
+    let reason = sidecar::read_existing(&path, Some(u32::MAX - 1)).unwrap_err();
+    assert_eq!(reason, SkipReason::SidecarNotOwned);
+    assert!(sidecar::read_existing(&path, None).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sidecar_owned_by_the_current_user_is_read() {
+    let t = TempDir::new().unwrap();
+    let path = t.path().join("a.xmp");
+    fs::write(&path, b"<x/>").unwrap();
+    let owner = rustix::process::geteuid().as_raw();
+    assert!(
+        sidecar::read_existing(&path, Some(owner))
+            .unwrap()
+            .is_some()
+    );
+}
