@@ -96,6 +96,9 @@ fn undo_move(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
     if fs::symlink_metadata(original).is_ok() {
         return Err("the original location is occupied".to_string());
     }
+    if has_real_hash(op) && !matches_journal(&op.destination, op) {
+        return Err("modified since the move".to_string());
+    }
     move_file(&op.destination, original, trash)
         .map(|_| ())
         .map_err(|err| err.to_string())
@@ -126,6 +129,10 @@ fn restore_backup(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
     move_file(backup, &op.destination, trash)
         .map(|_| ())
         .map_err(|err| err.to_string())
+}
+
+fn has_real_hash(op: &JournalOp) -> bool {
+    matches!(op.hash, Some(hash) if hash != [0; 32])
 }
 
 fn matches_journal(path: &Path, op: &JournalOp) -> bool {
