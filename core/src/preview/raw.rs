@@ -13,6 +13,15 @@ const RAF_JPEG_OFFSET_AT: usize = 84;
 const RAF_JPEG_LENGTH_AT: usize = 88;
 const RAF_HEADER_LEN: usize = 92;
 
+const TIFF_HEADER_LEN: usize = 8;
+const IFD_COUNT_LEN: usize = 2;
+const IFD_ENTRY_LEN: usize = 12;
+const IFD_NEXT_LEN: usize = 4;
+const TIFF_LITTLE_ENDIAN: &[u8; 4] = b"II*\0";
+const TIFF_BIG_ENDIAN: &[u8; 4] = b"MM\0*";
+const EXIF_PREFIX: &[u8; 6] = b"Exif\0\0";
+const JPEG_SOI: [u8; 2] = [0xFF, 0xD8];
+
 const MAX_JPEG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MARKER_HOPS: usize = 64;
 const MAX_DEPTH: u32 = 4;
@@ -63,7 +72,7 @@ pub fn decode_raw(path: &Path) -> Result<Pixels, PreviewError> {
             Range::OutOfFile => return Err(malformed()),
             Range::TooLarge => return Err(too_large()),
         };
-        if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        if !jpeg.starts_with(&JPEG_SOI) {
             return Err(malformed());
         }
         return decode_bytes(path, Cursor::new(jpeg.as_slice()), None);
@@ -173,7 +182,7 @@ impl Source {
             return Ok(false);
         };
         match self.read_range(offset, 2)? {
-            Some(soi) if soi == [0xFF, 0xD8] => {}
+            Some(soi) if soi == JPEG_SOI => {}
             _ => return Ok(false),
         }
         let mut pos = offset + 2;
@@ -226,7 +235,7 @@ fn jpeg_has_exif_orientation(jpeg: &[u8]) -> bool {
                     return false;
                 };
                 if marker == 0xE1
-                    && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
+                    && let Some(tiff) = payload.strip_prefix(EXIF_PREFIX)
                     && tiff_ifd0_has_orientation(tiff)
                 {
                     return true;
@@ -239,10 +248,8 @@ fn jpeg_has_exif_orientation(jpeg: &[u8]) -> bool {
 }
 
 fn tiff_ifd0_has_orientation(tiff: &[u8]) -> bool {
-    let endian = match tiff.get(..4) {
-        Some(b"II*\0") => Endian::Little,
-        Some(b"MM\0*") => Endian::Big,
-        _ => return false,
+    let Some(endian) = tiff.get(..4).and_then(Endian::from_magic) else {
+        return false;
     };
     let Some(offset_bytes) = tiff.get(4..8) else {
         return false;
@@ -253,12 +260,15 @@ fn tiff_ifd0_has_orientation(tiff: &[u8]) -> bool {
         offset_bytes[2],
         offset_bytes[3],
     ]) as usize;
-    let Some(count) = ifd0.checked_add(2).and_then(|end| tiff.get(ifd0..end)) else {
+    let Some(count) = ifd0
+        .checked_add(IFD_COUNT_LEN)
+        .and_then(|end| tiff.get(ifd0..end))
+    else {
         return false;
     };
     let count = usize::from(endian.u16([count[0], count[1]]));
     (0..count).any(|i| {
-        let at = ifd0 + 2 + i * 12;
+        let at = ifd0 + IFD_COUNT_LEN + i * IFD_ENTRY_LEN;
         tiff.get(at..at.saturating_add(2))
             .is_some_and(|t| endian.u16([t[0], t[1]]) == TAG_ORIENTATION)
     })
@@ -300,6 +310,18 @@ enum Endian {
 }
 
 impl Endian {
+    fn from_magic(magic: &[u8]) -> Option<Self> {
+        if magic == TIFF_LITTLE_ENDIAN {
+            Some(Self::Little)
+        } else if magic == TIFF_BIG_ENDIAN {
+            Some(Self::Big)
+        } else {
+            None
+        }
+    }
+}
+
+impl Endian {
     fn u16(self, b: [u8; 2]) -> u16 {
         match self {
             Endian::Little => u16::from_le_bytes(b),
@@ -327,13 +349,11 @@ struct Ifd {
 }
 
 fn read_tiff(source: &mut Source) -> io::Result<Option<TiffInfo>> {
-    let Some(header) = source.read_range(0, 8)? else {
+    let Some(header) = source.read_range(0, TIFF_HEADER_LEN as u64)? else {
         return Ok(None);
     };
-    let endian = match &header[..4] {
-        b"II*\0" => Endian::Little,
-        b"MM\0*" => Endian::Big,
-        _ => return Ok(None),
+    let Some(endian) = Endian::from_magic(&header[..4]) else {
+        return Ok(None);
     };
     let ifd0 = u64::from(endian.u32([header[4], header[5], header[6], header[7]]));
 
@@ -419,11 +439,15 @@ fn read_ifd(source: &mut Source, endian: Endian, offset: u64) -> io::Result<Opti
         return Ok(None);
     };
     let count = u64::from(endian.u16([count_bytes[0], count_bytes[1]]));
-    let Some(body) = source.read_range(offset + 2, count * 12 + 4)? else {
+    let Some(body) = source.read_range(
+        offset + IFD_COUNT_LEN as u64,
+        count * IFD_ENTRY_LEN as u64 + IFD_NEXT_LEN as u64,
+    )?
+    else {
         return Ok(None);
     };
-    let entries = body[..(count as usize) * 12]
-        .as_chunks::<12>()
+    let entries = body[..(count as usize) * IFD_ENTRY_LEN]
+        .as_chunks::<IFD_ENTRY_LEN>()
         .0
         .iter()
         .map(|c| Entry {
@@ -508,13 +532,17 @@ mod tests {
         }
     }
 
+    const FIRST_IFD_AT: u32 = TIFF_HEADER_LEN as u32;
+    const ENTRY_VALUE_AT: usize = 8;
+    const JPEG_APP1: [u8; 2] = [0xFF, 0xE1];
+
     fn header(big: bool) -> Vec<u8> {
         let mut out = if big {
-            b"MM\0*".to_vec()
+            TIFF_BIG_ENDIAN.to_vec()
         } else {
-            b"II*\0".to_vec()
+            TIFF_LITTLE_ENDIAN.to_vec()
         };
-        out.extend_from_slice(&put32(big, 8));
+        out.extend_from_slice(&put32(big, FIRST_IFD_AT));
         out
     }
 
@@ -536,7 +564,7 @@ mod tests {
     }
 
     fn ifd_len(entries: usize) -> u32 {
-        2 + entries as u32 * 12 + 4
+        (IFD_COUNT_LEN + entries * IFD_ENTRY_LEN + IFD_NEXT_LEN) as u32
     }
 
     fn dng_interchange(big: bool, jpeg: &[u8], orientation: Option<u16>) -> Vec<u8> {
@@ -544,7 +572,7 @@ mod tests {
         if let Some(o) = orientation {
             entries.push((TAG_ORIENTATION, TYPE_SHORT, 1, u32::from(o)));
         }
-        let data_at = 8 + ifd_len(entries.len() + 2);
+        let data_at = FIRST_IFD_AT + ifd_len(entries.len() + 2);
         entries.push((TAG_JPEG_OFFSET, TYPE_LONG, 1, data_at));
         entries.push((TAG_JPEG_LENGTH, TYPE_LONG, 1, jpeg.len() as u32));
         let mut out = header(big);
@@ -554,7 +582,7 @@ mod tests {
     }
 
     fn dng_strip(big: bool, jpeg: &[u8], compression: u16) -> Vec<u8> {
-        let data_at = 8 + ifd_len(3);
+        let data_at = FIRST_IFD_AT + ifd_len(3);
         let entries = [
             (TAG_COMPRESSION, TYPE_SHORT, 1, u32::from(compression)),
             (TAG_STRIP_OFFSETS, TYPE_LONG, 1, data_at),
@@ -568,7 +596,7 @@ mod tests {
 
     fn dng_subifd(big: bool, raster: &[u8], preview: &[u8]) -> Vec<u8> {
         let ifd0_len = ifd_len(4);
-        let sub_at = 8 + ifd0_len;
+        let sub_at = FIRST_IFD_AT + ifd0_len;
         let raster_at = sub_at + ifd_len(3);
         let preview_at = raster_at + raster.len() as u32;
         let ifd0 = [
@@ -684,7 +712,7 @@ mod tests {
     #[test]
     fn dng_preview_in_subifd_skips_undecodable_larger_candidate() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let mut raster = vec![0xFF, 0xD8];
+        let mut raster = JPEG_SOI.to_vec();
         raster.extend(std::iter::repeat_n(0x55, 5000));
         for big in [false, true] {
             let path = write(dir.path(), "a.dng", &dng_subifd(big, &raster, &jpeg(6, 3)));
@@ -696,7 +724,7 @@ mod tests {
     fn dng_largest_candidate_wins() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (small, large) = (jpeg(4, 4), jpeg(32, 32));
-        let data_at = 8 + ifd_len(5);
+        let data_at = FIRST_IFD_AT + ifd_len(5);
         let entries = [
             (TAG_COMPRESSION, TYPE_SHORT, 1, 7),
             (
@@ -721,14 +749,18 @@ mod tests {
     fn dng_ifd_loop_terminates() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut bytes = header(false);
-        bytes.extend(ifd(false, &[(TAG_COMPRESSION, TYPE_SHORT, 1, 1)], 8));
+        bytes.extend(ifd(
+            false,
+            &[(TAG_COMPRESSION, TYPE_SHORT, 1, 1)],
+            FIRST_IFD_AT,
+        ));
         let path = write(dir.path(), "a.dng", &bytes);
         assert!(matches!(
             decode(&path),
             Err(PreviewError::NoEmbeddedPreview { .. })
         ));
         let mut bytes = header(true);
-        bytes.extend(ifd(true, &[(TAG_SUB_IFDS, TYPE_LONG, 1, 8)], 0));
+        bytes.extend(ifd(true, &[(TAG_SUB_IFDS, TYPE_LONG, 1, FIRST_IFD_AT)], 0));
         let path = write(dir.path(), "b.dng", &bytes);
         assert!(matches!(
             decode(&path),
@@ -821,7 +853,7 @@ mod tests {
 
     fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
         let plain = jpeg(width, height);
-        let mut tiff = b"II*\0".to_vec();
+        let mut tiff = TIFF_LITTLE_ENDIAN.to_vec();
         tiff.extend_from_slice(&8u32.to_le_bytes());
         tiff.extend_from_slice(&1u16.to_le_bytes());
         tiff.extend_from_slice(&TAG_ORIENTATION.to_le_bytes());
@@ -830,10 +862,10 @@ mod tests {
         tiff.extend_from_slice(&orientation.to_le_bytes());
         tiff.extend_from_slice(&[0, 0]);
         tiff.extend_from_slice(&0u32.to_le_bytes());
-        let mut payload = b"Exif\0\0".to_vec();
+        let mut payload = EXIF_PREFIX.to_vec();
         payload.extend_from_slice(&tiff);
         let mut out = plain[..2].to_vec();
-        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&JPEG_APP1);
         out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
         out.extend_from_slice(&payload);
         out.extend_from_slice(&plain[2..]);
@@ -862,7 +894,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         for photometric in [PHOTOMETRIC_CFA, PHOTOMETRIC_LINEAR_RAW] {
             let j = jpeg(8, 6);
-            let data_at = 8 + ifd_len(4);
+            let data_at = FIRST_IFD_AT + ifd_len(4);
             let entries = [
                 (TAG_COMPRESSION, TYPE_SHORT, 1, 7),
                 (TAG_PHOTOMETRIC, TYPE_SHORT, 1, photometric),
@@ -884,7 +916,7 @@ mod tests {
     fn subifd_list_of_type_ifd_is_followed() {
         let dir = tempfile::tempdir().expect("tempdir");
         let j = jpeg(9, 5);
-        let sub_at = 8 + ifd_len(1);
+        let sub_at = FIRST_IFD_AT + ifd_len(1);
         let data_at = sub_at + ifd_len(2);
         let mut bytes = header(false);
         bytes.extend(ifd(false, &[(TAG_SUB_IFDS, TYPE_IFD, 1, sub_at)], 0));
@@ -928,11 +960,11 @@ mod tests {
         assert!(matches!(decode(&path), Err(PreviewError::TooLarge { .. })));
 
         bytes = dng_interchange(false, &j, None);
-        let len_field = 8 + 2 + 12 + 8;
+        let len_field = TIFF_HEADER_LEN + IFD_COUNT_LEN + IFD_ENTRY_LEN + ENTRY_VALUE_AT;
         bytes[len_field..len_field + 4].copy_from_slice(&big.to_le_bytes());
         let path = dir.path().join("a.dng");
         std::fs::write(&path, &bytes).expect("write");
-        let total = 8 + u64::from(ifd_len(2)) + u64::from(big);
+        let total = u64::from(FIRST_IFD_AT) + u64::from(ifd_len(2)) + u64::from(big);
         std::fs::OpenOptions::new()
             .write(true)
             .open(&path)

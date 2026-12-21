@@ -54,7 +54,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 ## From the comment removal (PR #18)
 
-- **Magic numbers lost their explanations.** Stripping comments left unexplained constants: `8 + 2 + 12 + 8` and the TIFF test bytes in `core/src/preview/raw.rs` and `decode.rs`, and the civil-date arithmetic in `format.rs` and `plan/date.rs`. Fix: named constants or helper functions, as CLAUDE.md asks.
 
 ## From XMP sidecars (Phase D step 9e)
 
