@@ -50,8 +50,17 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
     let orientation = decoder
         .orientation()
         .map_err(|source| map_image_error(path, source))?;
-    let mut image =
-        DynamicImage::from_decoder(decoder).map_err(|source| map_image_error(path, source))?;
+    let scaled = if is_jpeg(path) && decoder.dimensions().0.max(decoder.dimensions().1) > max_side {
+        decode_jpeg_scaled(path, max_side)
+    } else {
+        None
+    };
+    let mut image = match scaled {
+        Some(image) => image,
+        None => {
+            DynamicImage::from_decoder(decoder).map_err(|source| map_image_error(path, source))?
+        }
+    };
     image.apply_orientation(orientation);
 
     if image.width() > max_side || image.height() > max_side {
@@ -63,6 +72,32 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
         height,
         rgba: image.into_rgba8().into_raw(),
     })
+}
+
+fn is_jpeg(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg")
+}
+
+fn decode_jpeg_scaled(path: &Path, max_side: u32) -> Option<DynamicImage> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut decoder = jpeg_decoder::Decoder::new(std::io::BufReader::new(file));
+    let requested = u16::try_from(max_side).unwrap_or(u16::MAX);
+    decoder.scale(requested, requested).ok()?;
+    let pixels = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    let (width, height) = (u32::from(info.width), u32::from(info.height));
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            image::RgbImage::from_raw(width, height, pixels).map(DynamicImage::ImageRgb8)
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            image::GrayImage::from_raw(width, height, pixels).map(DynamicImage::ImageLuma8)
+        }
+        _ => None,
+    }
 }
 
 fn map_image_error(path: &Path, error: ImageError) -> ThumbnailError {
@@ -149,6 +184,43 @@ mod tests {
         std::fs::write(&path, jpeg_with_orientation(64, 32, 6)).expect("write");
         let thumb = generate(&path, 256).expect("generate");
         assert_eq!((thumb.width, thumb.height), (32, 64));
+    }
+
+    #[test]
+    fn large_jpeg_is_scaled_to_max_side() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("big.jpg");
+        std::fs::write(&path, jpeg_with_orientation(2000, 1000, 1)).expect("write");
+        let thumb = generate(&path, 256).expect("generate");
+        assert_eq!((thumb.width, thumb.height), (256, 128));
+        assert_eq!(thumb.rgba.len(), 256 * 128 * 4);
+        assert!(thumb.rgba.chunks(4).all(|px| px[0].abs_diff(128) <= 3));
+    }
+
+    #[test]
+    fn large_jpeg_orientation_is_applied() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("big-rotated.jpg");
+        std::fs::write(&path, jpeg_with_orientation(2000, 1000, 6)).expect("write");
+        let thumb = generate(&path, 256).expect("generate");
+        assert_eq!((thumb.width, thumb.height), (128, 256));
+    }
+
+    #[test]
+    fn scaled_decode_returns_reduced_image() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("big.jpg");
+        std::fs::write(&path, jpeg_with_orientation(2000, 1000, 1)).expect("write");
+        let image = decode_jpeg_scaled(&path, 256).expect("scaled decode");
+        assert_eq!((image.width(), image.height()), (500, 250));
+    }
+
+    #[test]
+    fn scaled_decode_rejects_corrupt_jpeg() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bad.jpg");
+        std::fs::write(&path, b"definitely not a jpeg").expect("write");
+        assert!(decode_jpeg_scaled(&path, 256).is_none());
     }
 
     #[test]

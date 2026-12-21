@@ -21,7 +21,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **In-memory thumbnails go stale after an external edit.** They are keyed by path and cleared only on a session change, so an edited file gets a fresh thumbnail only after a rescan. The disk cache is not affected (its key includes size and mtime).
 - **RAW files show a placeholder tile.** `thumbnail::generate` supports JPEG and PNG only. Use the embedded preview once step 5 (RAW preview) lands.
 - **Rating and tag badges are missing (LST-02).** Only the decision badge exists; add the others in Phase C step 7 when ratings and tags exist.
-- **Cold thumbnail generation of large JPEGs is slow** (about 2 minutes for 5,000 files of 12 MP, measured). The `image` crate decodes at full size. A DCT-scaled decode would need a new dependency, so it needs a justification first.
 
 ## From the filters (Phase C step 8, PR #16)
 
