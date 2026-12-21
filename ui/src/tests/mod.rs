@@ -13,6 +13,7 @@ mod decisions;
 mod overlays;
 mod process;
 mod selection;
+mod sorting;
 
 pub(crate) struct Fixture {
     _dir: TempDir,
