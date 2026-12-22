@@ -447,6 +447,7 @@ impl FileListView {
     ) {
         self.thumb_jobs.finish();
         if generation != self.thumb_generation {
+            cx.notify();
             return;
         }
         self.thumbs_in_flight.remove(&path);
