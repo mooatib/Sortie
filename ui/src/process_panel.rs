@@ -359,6 +359,7 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.notice = None;
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
