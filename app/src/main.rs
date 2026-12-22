@@ -12,6 +12,7 @@ fn main() {
         .detach();
 
         cx.set_global(Language::from_env());
+        sortie_ui::install_os_trash(cx);
         sortie_ui::bind_keys(cx);
         let db_path = dirs::data_dir().map(|dir| dir.join("Sortie").join("sortie.db"));
         let thumbnail_dir = dirs::cache_dir()

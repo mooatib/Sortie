@@ -17,7 +17,7 @@ use sortie_core::{
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::Palette;
-use crate::trash::TrashChoice;
+use crate::trash::TrashHandle;
 
 pub const KEY_CONTEXT: &str = "ProcessPanel";
 
@@ -315,7 +315,9 @@ impl ProcessPanel {
         let plan = plan.clone();
         let run_generation = self.generation;
         let language = Language::current(cx);
-        let trash = TrashChoice::current(cx);
+        let Some(trash) = TrashHandle::current(cx) else {
+            return;
+        };
         let cancel = CancelFlag::new();
         let strategy = self.settings.strategy;
         self.run = RunStatus::Running {
@@ -419,8 +421,10 @@ impl ProcessPanel {
         if self.busy() {
             return;
         }
+        let Some(trash) = TrashHandle::current(cx) else {
+            return;
+        };
         self.undo = UndoStatus::Working;
-        let trash = TrashChoice::current(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx

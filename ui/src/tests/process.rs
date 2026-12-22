@@ -50,12 +50,12 @@ fn escape_is_ignored_while_a_run_is_in_progress(cx: &mut TestAppContext) {
     settle(vcx);
 
     vcx.simulate_keystrokes("secondary-enter");
-    let panel = view.read_with(vcx, |this, _| this.process().cloned());
+    let panel = view.read_with(vcx, |this, _| this.process.as_ref().cloned());
     let panel = panel.expect("panel is open");
     assert!(panel.read_with(vcx, |panel, _| panel.busy()));
 
     vcx.simulate_keystrokes("escape");
-    let still_open = view.read_with(vcx, |this, _| this.process().is_some());
+    let still_open = view.read_with(vcx, |this, _| this.process.as_ref().is_some());
     assert!(still_open, "escape must not close the panel mid-run");
 
     settle(vcx);
@@ -63,7 +63,7 @@ fn escape_is_ignored_while_a_run_is_in_progress(cx: &mut TestAppContext) {
     assert!(!panel.read_with(vcx, |panel, _| panel.busy()));
 
     vcx.simulate_keystrokes("escape");
-    let closed = view.read_with(vcx, |this, _| this.process().is_none());
+    let closed = view.read_with(vcx, |this, _| this.process.as_ref().is_none());
     assert!(closed, "escape closes the panel once the run is done");
 }
 
@@ -121,12 +121,12 @@ fn move_run_and_undo_refresh_the_grid(cx: &mut TestAppContext) {
     assert_eq!(jpgs_under(&fx.photos), 2);
     assert!(fx.photos.join("_rejected").is_dir());
     assert_eq!(visible(&view, vcx), 1, "grid should drop the moved file");
-    assert!(view.read_with(vcx, |this, _| this.process().is_some()));
+    assert!(view.read_with(vcx, |this, _| this.process.as_ref().is_some()));
 
     vcx.simulate_keystrokes("secondary-z");
     settle(vcx);
     assert_eq!(visible(&view, vcx), 2, "grid should list the restored file");
-    assert!(view.read_with(vcx, |this, _| this.process().is_some()));
+    assert!(view.read_with(vcx, |this, _| this.process.as_ref().is_some()));
 }
 
 fn visible(view: &gpui::Entity<crate::SortieWindow>, vcx: &mut gpui::VisualTestContext) -> usize {
@@ -230,7 +230,8 @@ fn finished_report_keeps_the_run_strategy(cx: &mut TestAppContext) {
     settle(vcx);
     let head = |vcx: &mut gpui::VisualTestContext| {
         view.read_with(vcx, |this, cx| {
-            this.process()
+            this.process
+                .as_ref()
                 .and_then(|p| p.read(cx).finished_head(crate::i18n::Language::En))
         })
     };

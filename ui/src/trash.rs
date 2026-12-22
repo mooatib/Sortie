@@ -1,52 +1,30 @@
 use std::path::Path;
-
-#[cfg(test)]
-use std::{fs, path::PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, Global};
 use sortie_core::{OsTrash, Trash, TrashError};
 
 #[derive(Clone)]
-pub(crate) enum TrashChoice {
-    #[cfg_attr(test, allow(dead_code))]
-    Os,
-    #[cfg(test)]
-    Folder(PathBuf),
-}
+pub(crate) struct TrashHandle(Arc<dyn Trash + Send + Sync>);
 
-impl Global for TrashChoice {}
+impl Global for TrashHandle {}
 
-impl TrashChoice {
-    #[cfg(not(test))]
-    pub(crate) fn current(cx: &App) -> Self {
-        cx.try_global::<Self>().cloned().unwrap_or(Self::Os)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn current(cx: &App) -> Self {
-        cx.try_global::<Self>().cloned().unwrap_or_else(|| {
-            panic!("tests must set TrashChoice::Folder before using the process panel")
-        })
+impl TrashHandle {
+    pub(crate) fn current(cx: &App) -> Option<Self> {
+        cx.try_global::<Self>().cloned()
     }
 }
 
-impl Trash for TrashChoice {
+impl Trash for TrashHandle {
     fn trash(&self, path: &Path) -> Result<(), TrashError> {
-        match self {
-            Self::Os => OsTrash.trash(path),
-            #[cfg(test)]
-            Self::Folder(bin) => move_to_folder(path, bin),
-        }
+        self.0.trash(path)
     }
 }
 
-#[cfg(test)]
-fn move_to_folder(path: &Path, bin: &Path) -> Result<(), TrashError> {
-    fs::create_dir_all(bin).map_err(|err| TrashError(err.to_string()))?;
-    let target = (0..)
-        .map(|index| bin.join(index.to_string()))
-        .find(|candidate| !candidate.exists())
-        .ok_or_else(|| TrashError("no free trash slot".to_string()))?;
-    fs::hard_link(path, &target).map_err(|err| TrashError(err.to_string()))?;
-    fs::remove_file(path).map_err(|err| TrashError(err.to_string()))
+pub fn install_os_trash(cx: &mut App) {
+    install_trash(cx, Arc::new(OsTrash));
+}
+
+pub(crate) fn install_trash(cx: &mut App, trash: Arc<dyn Trash + Send + Sync>) {
+    cx.set_global(TrashHandle(trash));
 }
