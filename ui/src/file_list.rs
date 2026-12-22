@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::i18n::{Language, Text};
 use crate::job_counter::JobCounter;
@@ -15,10 +16,12 @@ use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
 use sortie_core::preview::{PreviewCache, neighbours};
 use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
-use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
+use sortie_core::thumbnail::{
+    self, DEFAULT_MAX_SIDE, ThumbFailures, ThumbnailDiskCache, ThumbnailError, grid,
+};
 use sortie_core::{
     Decision, FileEntry, Filter, Label, Rating, Row, Selection, SelectionSummary, Session, SortKey,
-    SortOrder,
+    SortOrder, sorted_order,
 };
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -43,7 +46,7 @@ pub enum ViewMode {
 
 const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
 
-type ThumbResult = Result<(Arc<RenderImage>, usize), ()>;
+type ThumbResult = Result<(Arc<RenderImage>, usize), ThumbnailError>;
 
 pub struct SelectionChanged;
 
@@ -54,17 +57,18 @@ pub struct FileListView {
     selection: Selection,
     key: SortKey,
     order: SortOrder,
+    sort_generation: u64,
     scroll: UniformListScrollHandle,
     mode: ViewMode,
-    grid_scroll: UniformListScrollHandle,
-    columns: usize,
+    pub(crate) grid_scroll: UniformListScrollHandle,
+    pub(crate) columns: usize,
     grid_width: Option<f32>,
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
     thumbs: PreviewCache<Arc<RenderImage>>,
     thumbs_in_flight: HashSet<PathBuf>,
     thumb_jobs: JobCounter,
-    thumbs_failed: HashSet<PathBuf>,
+    thumbs_failed: ThumbFailures,
     thumb_generation: u64,
     to_drop: Vec<Arc<RenderImage>>,
 }
@@ -78,6 +82,7 @@ impl FileListView {
             selection: Selection::new(),
             key: SortKey::Name,
             order: SortOrder::Ascending,
+            sort_generation: 0,
             scroll: UniformListScrollHandle::new(),
             mode: ViewMode::List,
             grid_scroll: UniformListScrollHandle::new(),
@@ -88,7 +93,7 @@ impl FileListView {
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
             thumbs_in_flight: HashSet::new(),
             thumb_jobs: JobCounter::new(MAX_THUMBS_IN_FLIGHT),
-            thumbs_failed: HashSet::new(),
+            thumbs_failed: ThumbFailures::new(),
             thumb_generation: 0,
             to_drop: Vec::new(),
         }
@@ -127,6 +132,7 @@ impl FileListView {
 
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
         self.prune_disk_cache(cx);
+        self.sort_generation += 1;
         let before = self.selected_path();
         self.session = session;
         self.selection.clear();
@@ -153,13 +159,42 @@ impl FileListView {
     }
 
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        let before = self.selected_path();
         self.order = if key == self.key {
             self.order.flipped()
         } else {
             SortOrder::Ascending
         };
         self.key = key;
+        self.resort(cx);
+    }
+
+    pub fn resort(&mut self, cx: &mut Context<Self>) {
+        self.sort_generation += 1;
+        let generation = self.sort_generation;
+        let (key, order) = (self.key, self.order);
+        let entries: Vec<FileEntry> = self
+            .session
+            .rows()
+            .iter()
+            .map(|row| row.entry.clone())
+            .collect();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let permutation = cx
+                .background_spawn(async move { sorted_order(&entries, key, order) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.apply_sorted(generation, &permutation, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn apply_sorted(&mut self, generation: u64, permutation: &[usize], cx: &mut Context<Self>) {
+        if generation != self.sort_generation {
+            return;
+        }
+        let before = self.selected_path();
         let wanted: HashMap<PathBuf, usize> = self
             .selection
             .rows()
@@ -168,7 +203,9 @@ impl FileListView {
             .chain(self.selection.cursor())
             .filter_map(|ix| Some((self.session.rows().get(ix)?.entry.path.clone(), ix)))
             .collect();
-        self.session.sort(self.key, self.order);
+        if !self.session.apply_order(permutation) {
+            return;
+        }
         let mut moved: HashMap<usize, usize> = HashMap::new();
         if !wanted.is_empty() {
             for (new_ix, row) in self.session.rows().iter().enumerate() {
@@ -412,13 +449,13 @@ impl FileListView {
     fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
         if self.thumbs.contains(&entry.path)
             || self.thumbs_in_flight.contains(&entry.path)
-            || self.thumbs_failed.contains(&entry.path)
+            || self.thumbs_failed.is_blocked(&entry.path, Instant::now())
             || !self.thumb_jobs.has_capacity()
         {
             return;
         }
         if !thumbnail_supported(&entry.path) {
-            self.thumbs_failed.insert(entry.path.clone());
+            self.thumbs_failed.mark_permanent(&entry.path);
             return;
         }
         self.thumbs_in_flight.insert(entry.path.clone());
@@ -456,18 +493,41 @@ impl FileListView {
                 let removed = self.thumbs.insert(path, image, bytes);
                 self.to_drop.extend(removed);
             }
-            Err(()) => {
-                self.thumbs_failed.insert(path);
+            Err(error) => {
+                eprintln!("thumbnail failed: {error}");
+                let delay = self.thumbs_failed.record(&path, &error, Instant::now());
+                if let Some(delay) = delay {
+                    self.schedule_retry(generation, delay, cx);
+                }
             }
         }
         cx.notify();
     }
 
-    fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
+    fn schedule_retry(&mut self, generation: u64, delay: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.thumb_generation {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let columns = grid::columns(width - 2.0 * TILE_GAP, TILE_SIZE, TILE_GAP);
         if self.grid_width != Some(width) || self.columns != columns {
+            let columns_changed = self.columns != columns;
             self.grid_width = Some(width);
             self.columns = columns;
+            if columns_changed
+                && self.mode == ViewMode::Grid
+                && let Some(position) = self.selected_position()
+            {
+                self.scroll_to_position(position);
+            }
             cx.notify();
         }
     }
@@ -625,7 +685,7 @@ impl FileListView {
                 .text_xs()
                 .text_color(palette.text_dim)
                 .overflow_hidden()
-                .child(if self.thumbs_failed.contains(&entry.path) {
+                .child(if self.thumbs_failed.has_failed(&entry.path) {
                     entry.extension_lossy().to_uppercase()
                 } else {
                     String::new()
@@ -895,13 +955,16 @@ fn make_thumbnail(entry: &FileEntry, disk: Option<&ThumbnailDiskCache>) -> Thumb
     let thumb = match disk {
         Some(cache) => thumbnail::load(entry, DEFAULT_MAX_SIDE, cache),
         None => thumbnail::generate(&entry.path, DEFAULT_MAX_SIDE),
-    }
-    .map_err(|error| eprintln!("thumbnail failed: {error}"))?;
+    }?;
     let bytes = thumb.rgba.len();
     let mut rgba = thumb.rgba;
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let buffer = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba).ok_or(())?;
+    let buffer = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba).ok_or_else(|| {
+        ThumbnailError::InvalidBuffer {
+            path: entry.path.clone(),
+        }
+    })?;
     Ok((Arc::new(RenderImage::new([Frame::new(buffer)])), bytes))
 }
