@@ -3,7 +3,7 @@ use std::io;
 
 use rusqlite::Connection;
 
-use super::copy::hash_file;
+use super::copy::{fingerprint, hash_file};
 use super::sidecar::temp_path_for;
 use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState};
 
@@ -120,10 +120,19 @@ fn recover_move(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalEr
         .as_deref()
         .is_some_and(|path| fs::symlink_metadata(path).is_ok());
     match (destination, source_present) {
-        (Ok(meta), false) => {
-            journal.mark_done(op.id, meta.len(), &[0; 32])?;
-            Ok(true)
-        }
+        (Ok(_), false) => match fingerprint(&op.destination) {
+            Ok((size, hash)) => {
+                journal.mark_done(op.id, size, &hash)?;
+                Ok(true)
+            }
+            Err(_) => {
+                journal.mark_failed(
+                    op.id,
+                    "interrupted: the moved file could not be read to verify it",
+                )?;
+                Ok(false)
+            }
+        },
         (Err(_), true) => {
             journal.mark_failed(op.id, "interrupted before the file was moved")?;
             Ok(false)

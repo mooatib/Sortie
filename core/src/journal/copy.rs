@@ -42,6 +42,16 @@ pub fn hash_file(path: &Path) -> io::Result<(u64, QuickHash)> {
     Ok((size, *hasher.finalize().as_bytes()))
 }
 
+pub fn fingerprint(path: &Path) -> io::Result<(u64, QuickHash)> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(path)?;
+        let bytes = target.as_os_str().as_encoded_bytes();
+        return Ok((bytes.len() as u64, *blake3::hash(bytes).as_bytes()));
+    }
+    hash_file(path)
+}
+
 pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyError> {
     copy_file_with(source, destination, &mut || Ok(()))
 }
