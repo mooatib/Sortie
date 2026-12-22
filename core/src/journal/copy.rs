@@ -43,6 +43,14 @@ pub fn hash_file(path: &Path) -> io::Result<(u64, QuickHash)> {
 }
 
 pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyError> {
+    copy_file_with(source, destination, &mut || Ok(()))
+}
+
+pub fn copy_file_with(
+    source: &Path,
+    destination: &Path,
+    on_created: &mut dyn FnMut() -> io::Result<()>,
+) -> Result<CopyOutcome, CopyError> {
     let mut input = File::open(source).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => CopyError::SourceVanished,
         _ => CopyError::Source(err),
@@ -55,6 +63,11 @@ pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyE
             io::ErrorKind::AlreadyExists => CopyError::DestinationExists,
             _ => CopyError::Destination(err),
         })?;
+    if let Err(err) = on_created() {
+        drop(output);
+        let _ = fs::remove_file(destination);
+        return Err(CopyError::Destination(err));
+    }
     match stream_and_verify(&mut input, output, destination) {
         Ok(outcome) => Ok(outcome),
         Err(err) => {
