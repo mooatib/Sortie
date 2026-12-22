@@ -35,6 +35,6 @@ pub use plan::{
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
-pub use sort::{SortKey, SortOrder, sort_entries};
+pub use sort::{SortKey, SortOrder, sort_entries, sorted_order};
 pub use tags::{Common, Label, Rating, TagError, TagSet, normalize_tag};
 pub use xmp::{XmpError, XmpMetadata, render_sidecar, sidecar_path};
