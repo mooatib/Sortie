@@ -1022,6 +1022,7 @@ fn an_existing_sidecar_with_other_letter_case_is_the_merge_target() {
     assert!(matches!(plan.sidecars[0].base, SidecarBase::Merge { .. }));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_sidecar_owned_by_someone_else_is_not_read() {
     let t = TempDir::new().unwrap();
