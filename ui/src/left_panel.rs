@@ -32,8 +32,10 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> impl IntoE
     };
 
     div()
+        .id("left-panel")
         .w(px(260.))
         .h_full()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap_3()

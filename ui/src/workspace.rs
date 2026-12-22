@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, px,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
-use sortie_core::recover_interrupted;
+use sortie_core::{CancelFlag, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
@@ -41,6 +41,7 @@ pub struct SortieWindow {
     folder: Option<PathBuf>,
     include_subfolders: bool,
     scan_generation: u64,
+    scan_cancel: CancelFlag,
     scanning: bool,
     error_count: usize,
     skipped_symlinks: usize,
@@ -129,6 +130,7 @@ impl SortieWindow {
             folder: None,
             include_subfolders: false,
             scan_generation: 0,
+            scan_cancel: CancelFlag::new(),
             scanning: false,
             error_count: 0,
             skipped_symlinks: 0,
@@ -366,6 +368,9 @@ impl SortieWindow {
 
     fn start_scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.process = None;
+        self.scan_cancel.cancel();
+        self.scan_cancel = CancelFlag::new();
+        let cancel = self.scan_cancel.clone();
         self.scan_generation += 1;
         let generation = self.scan_generation;
         let options = ScanOptions {
@@ -395,7 +400,15 @@ impl SortieWindow {
                     {
                         save_error = Some(message);
                     }
-                    let mut result = scan(&folder, options);
+                    let mut result = scan(&folder, options, &cancel);
+                    if result.cancelled {
+                        return ScanOutcome {
+                            session: Session::new(folder, Vec::new()),
+                            errors: 0,
+                            skipped_symlinks: 0,
+                            notice: None,
+                        };
+                    }
                     let entries = std::mem::take(&mut result.entries);
                     let (loaded, load_error) = states_for(db_path.as_deref(), &folder, &entries);
                     let mut session = Session::new(folder, pair_rows(entries, loaded.states))
