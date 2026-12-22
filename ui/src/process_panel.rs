@@ -184,6 +184,7 @@ impl ProcessPanel {
         self.generation += 1;
         self.plan = None;
         self.plan_consumed = false;
+        self.sources_moved = false;
         self.load_dates(cx);
         cx.notify();
     }
