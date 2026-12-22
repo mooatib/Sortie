@@ -26,7 +26,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 - **Same-filesystem move has a small overwrite race on filesystems without hard links.** The no-replace rename uses a hard link then unlink; where hard links are unsupported (FAT, exFAT) it falls back to an exists-check plus `rename`, which replaces a file that appears in between. Fix: `renameat2` with `RENAME_NOREPLACE` on Linux and `MoveFileEx` without `REPLACE_EXISTING` on Windows, which needs a design decision because it needs `unsafe` or a new dependency. Found in `core/src/journal/mv.rs` (`rename_without_replacing`).
 - **The original of a cross-device move stays in the OS trash after undo.** Undo of a cross-device move now refuses, and reports, a moved file that changed since the move (the journaled hash is checked first), but the original that the move sent to the trash is not restored from it.
-- **The run result and progress text follow the current strategy, not the run's.** Changing the strategy while a finished report is showing relabels "moved" as "copied". Fix: store the strategy in `RunStatus`. Found in `ui/src/process_panel.rs`.
 - **The cross-device move path was only tested through an injected rename error**, not on two real filesystems, and Move, Organize and their undo were not run by hand in a window.
 - **A symlink cannot be moved across filesystems** and is reported as a per-file error; decide whether that should instead recreate the link.
 

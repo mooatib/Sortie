@@ -204,3 +204,42 @@ fn cancel_button_ends_the_run_and_undo_restores(cx: &mut TestAppContext) {
     assert_eq!(jpgs_under(&fx.out), 0, "undo removes whatever was copied");
     assert_eq!(jpgs_under(&fx.photos), 2, "originals must stay in place");
 }
+
+#[gpui::test]
+fn finished_report_keeps_the_run_strategy(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    fs::create_dir_all(&fx.out).expect("out dir");
+    let (view, vcx) = open_window(cx, &fx);
+
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_keystrokes("p");
+    settle(vcx);
+
+    vcx.simulate_keystrokes("secondary-e");
+    settle(vcx);
+    let choose = vcx
+        .debug_bounds("process-choose-target")
+        .expect("choose-target button is laid out");
+    vcx.simulate_click(choose.center(), Modifiers::none());
+    settle(vcx);
+    let out = fx.out.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![out]));
+    settle(vcx);
+
+    vcx.simulate_keystrokes("secondary-enter");
+    settle(vcx);
+    let head = |vcx: &mut gpui::VisualTestContext| {
+        view.read_with(vcx, |this, cx| {
+            this.process()
+                .and_then(|p| p.read(cx).finished_head(crate::i18n::Language::En))
+        })
+    };
+    assert_eq!(head(vcx).as_deref(), Some("copied"));
+
+    let mv = vcx
+        .debug_bounds("process-strategy-move")
+        .expect("move strategy button is laid out");
+    vcx.simulate_click(mv.center(), Modifiers::none());
+    settle(vcx);
+    assert_eq!(head(vcx).as_deref(), Some("copied"));
+}
