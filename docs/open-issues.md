@@ -23,10 +23,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **Rating and tag badges are missing (LST-02).** Only the decision badge exists; add the others in Phase C step 7 when ratings and tags exist.
 - **Cold thumbnail generation of large JPEGs is slow** (about 2 minutes for 5,000 files of 12 MP, measured). The `image` crate decodes at full size. A DCT-scaled decode would need a new dependency, so it needs a justification first.
 
-## From the filters (Phase C step 8, PR #16)
-
-- **The left panel's filter section does not scroll.** The panel is a fixed 260 px wide, full-height column with no overflow handling. In a short window, many or long tag names can push "Clear filters", the counters and the error messages off screen with no way to reach them. Tag buttons are capped at 220 px wide, but the row can still grow tall. Fix: make the left panel scrollable, or cap the number of tag rows and move the rest into a dropdown. Found in `ui/src/left_panel.rs`.
-
 ## From the operation journal and Copy (Phase D step 9b, PR #19)
 
 - **Two Sortie instances can interfere.** `recover_interrupted` runs at every startup and assumes no other process is mid-run. A second instance could mark the first one's in-flight operations as failed and flip its run to cancelled. Fix: record an owner (pid or session id) on each run, or hold a lock while a run is live. Found in `core/src/journal/recover.rs`.
