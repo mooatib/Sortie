@@ -1405,6 +1405,43 @@ fn a_source_sidecar_that_changed_since_planning_is_refused() {
     assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
 }
 
+fn run_with_real_move_hash(setup: &Setup, source: &Path, destination: &Path) -> i64 {
+    let report = setup.run(&plan_of(vec![move_op(source, destination)], vec![]));
+    let journal = Journal::new(&setup.conn);
+    let op = journal.ops_of(report.run_id).expect("ops").remove(0);
+    let (size, hash) = copy::hash_file(destination).expect("hash");
+    journal.mark_done(op.id, size, &hash).expect("mark");
+    report.run_id
+}
+
+#[test]
+fn undo_of_a_cross_device_move_refuses_a_file_edited_since_the_move() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let moved = setup.out("a.jpg");
+    let run_id = run_with_real_move_hash(&setup, &a, &moved);
+    fs::write(&moved, b"alpha edited").expect("edit");
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 0);
+    assert_eq!(undo.problems.len(), 1);
+    assert!(undo.problems[0].1.contains("modified"));
+    assert_eq!(fs::read(&moved).expect("kept"), b"alpha edited");
+    assert!(!a.exists());
+    assert!(setup.trash.trashed.borrow().is_empty());
+}
+
+#[test]
+fn undo_of_a_cross_device_move_restores_an_unmodified_file() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let moved = setup.out("a.jpg");
+    let run_id = run_with_real_move_hash(&setup, &a, &moved);
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 1);
+    assert_eq!(fs::read(&a).expect("restored"), b"alpha");
+    assert!(!moved.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn copy_preserves_the_source_permissions() {
