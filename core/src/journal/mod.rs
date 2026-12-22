@@ -1,4 +1,5 @@
 mod copy;
+mod instance_lock;
 mod model;
 mod mv;
 mod recover;
@@ -19,6 +20,7 @@ use crate::hash::QuickHash;
 use crate::plan::OperationPlan;
 
 pub use copy::{CopyError, CopyOutcome, copy_file, copy_file_with, hash_file};
+pub use instance_lock::InstanceLock;
 pub use model::{JournalKind, JournalOp, OpState, RunState};
 pub use mv::{MoveError, MoveOutcome, move_file};
 pub use recover::{RecoverError, RecoverReport, recover_interrupted};

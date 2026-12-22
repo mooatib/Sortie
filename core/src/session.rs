@@ -128,6 +128,25 @@ impl Session {
         sort_by_entry(&mut self.rows, |row| &row.entry, key, order);
     }
 
+    pub fn apply_order(&mut self, order: &[usize]) -> bool {
+        if order.len() != self.rows.len() {
+            return false;
+        }
+        let mut seen = vec![false; order.len()];
+        for &ix in order {
+            match seen.get_mut(ix) {
+                Some(slot) if !*slot => *slot = true,
+                _ => return false,
+            }
+        }
+        let mut slots: Vec<Option<Row>> = std::mem::take(&mut self.rows)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.rows = order.iter().filter_map(|&ix| slots[ix].take()).collect();
+        true
+    }
+
     pub fn set_decision(&mut self, index: usize, decision: Decision) -> bool {
         self.edit(index, |row| {
             let changed = row.decision != decision;
@@ -353,6 +372,30 @@ mod tests {
                 row("d.jpg", 4, Decision::Undecided),
             ],
         )
+    }
+
+    #[test]
+    fn apply_order_permutes_rows_and_keeps_their_state() {
+        let mut s = session();
+        assert!(s.apply_order(&[3, 2, 1, 0]));
+        let names: Vec<String> = s
+            .rows()
+            .iter()
+            .map(|r| r.entry.name_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["d.jpg", "c.raf", "b.jpg", "a.jpg"]);
+        assert_eq!(s.rows()[1].decision, Decision::Reject);
+        assert_eq!(s.rows()[3].decision, Decision::Keep);
+    }
+
+    #[test]
+    fn apply_order_rejects_invalid_orders() {
+        let mut s = session();
+        assert!(!s.apply_order(&[0, 1, 2]));
+        assert!(!s.apply_order(&[0, 1, 2, 2]));
+        assert!(!s.apply_order(&[0, 1, 2, 4]));
+        assert_eq!(s.rows()[0].entry.name_lossy(), "a.jpg");
+        assert_eq!(s.rows().len(), 4);
     }
 
     #[test]
