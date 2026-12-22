@@ -358,7 +358,7 @@ fn vanished_source_is_a_per_file_error_and_the_run_continues() {
     assert!(setup.out("b.jpg").exists());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_names_are_copied_and_journaled() {
     use std::ffi::OsStr;
@@ -616,7 +616,7 @@ fn a_symlink_is_not_moved_across_devices() {
     assert!(link.exists());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_move_handles_non_utf8_names_and_undoes() {
     use std::ffi::OsStr;

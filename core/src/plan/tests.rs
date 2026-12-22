@@ -352,7 +352,7 @@ fn dangling_symlink_in_place_of_a_folder_skips_the_file() {
     assert_eq!(plan.skipped[0].reason, SkipReason::ParentIsFile);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_names_survive_and_are_suffixed() {
     use std::ffi::OsString;
@@ -742,7 +742,7 @@ fn a_vanished_reject_is_skipped() {
     assert_eq!(plan.skipped[0].reason, SkipReason::SourceVanished);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_reject_with_a_non_utf8_name_is_planned() {
     use std::ffi::OsStr;
@@ -1018,7 +1018,7 @@ fn rejects_get_no_sidecar() {
     assert!(plan.sidecars.is_empty());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_names_get_a_sidecar() {
     use std::ffi::OsString;
