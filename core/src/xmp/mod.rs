@@ -36,6 +36,27 @@ pub fn sidecar_path(media: &Path) -> PathBuf {
     media.with_extension("xmp")
 }
 
+pub fn existing_sidecar_path(media: &Path) -> PathBuf {
+    let canonical = sidecar_path(media);
+    let (Some(parent), Some(name)) = (canonical.parent(), canonical.file_name()) else {
+        return canonical;
+    };
+    if std::fs::symlink_metadata(&canonical).is_ok() {
+        return canonical;
+    }
+    let wanted = name.to_string_lossy().to_lowercase();
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return canonical;
+    };
+    let mut matches: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)
+        .map(|entry| entry.path())
+        .collect();
+    matches.sort();
+    matches.into_iter().next().unwrap_or(canonical)
+}
+
 pub fn render_sidecar(existing: Option<&[u8]>, meta: &XmpMetadata) -> Result<Vec<u8>, XmpError> {
     merge::render(existing.unwrap_or(merge::SKELETON.as_bytes()), meta)
 }

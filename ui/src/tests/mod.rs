@@ -12,9 +12,12 @@ use crate::trash::install_trash;
 use crate::{SortieWindow, bind_keys};
 
 mod decisions;
+mod grid;
+mod grid_header;
 mod overlays;
 mod process;
 mod selection;
+mod sorting;
 
 pub(crate) struct Fixture {
     _dir: TempDir,

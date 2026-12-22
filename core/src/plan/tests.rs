@@ -876,7 +876,42 @@ fn collision_suffixed_destination_names_the_sidecar_after_it() {
 }
 
 #[test]
-fn shared_base_name_gives_one_sidecar_and_one_skip() {
+fn sidecar_name_taken_by_a_planned_media_file_is_skipped_at_plan_time() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.xmp"]);
+    let items = [
+        rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
+        item(&src.join("a.xmp"), day(), &[]),
+    ];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.operations.len(), 2);
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.jpg"));
+    assert_eq!(
+        plan.sidecar_problems[0].reason,
+        SkipReason::SidecarNameTaken
+    );
+}
+
+#[test]
+fn media_file_planned_before_its_clashing_sidecar_is_also_detected() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.xmp"]);
+    let items = [
+        item(&src.join("a.xmp"), day(), &[]),
+        rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
+    ];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(
+        plan.sidecar_problems[0].reason,
+        SkipReason::SidecarNameTaken
+    );
+}
+
+#[test]
+fn shared_base_name_gives_one_sidecar_and_one_problem() {
     let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
     let items = [
         rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
@@ -887,9 +922,10 @@ fn shared_base_name_gives_one_sidecar_and_one_skip() {
     assert_eq!(plan.operations.len(), 2);
     assert_eq!(plan.sidecars.len(), 1);
     assert_eq!(plan.sidecars[0].media, dst.join("a.jpg"));
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.cr2"));
-    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarShared);
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.cr2"));
+    assert_eq!(plan.sidecar_problems[0].reason, SkipReason::SidecarShared);
 }
 
 #[test]
@@ -935,7 +971,7 @@ fn sidecar_next_to_the_source_is_merged_but_left_alone() {
 }
 
 #[test]
-fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
+fn malformed_existing_sidecar_becomes_a_sidecar_problem_and_the_media_still_moves() {
     let (_t, src, dst) = setup(&["a.jpg"]);
     fs::write(dst.join("a.xmp"), b"<broken").unwrap();
     let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
@@ -943,10 +979,11 @@ fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert_eq!(plan.operations.len(), 1);
     assert!(plan.sidecars.is_empty());
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.jpg"));
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }
@@ -962,7 +999,7 @@ fn a_linked_sidecar_is_not_touched() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert!(plan.sidecars.is_empty());
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }
@@ -1004,4 +1041,224 @@ fn plan_item_takes_rating_and_label_from_the_row() {
     let items = keep_items(&[r], |_| None);
     assert_eq!(items[0].rating.stars(), 5);
     assert_eq!(items[0].label, Label::Purple);
+}
+
+#[test]
+fn an_existing_sidecar_with_other_letter_case_is_the_merge_target() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    fs::write(
+        dst.join("a.XMP"),
+        b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/></x:xmpmeta>",
+    )
+    .unwrap();
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
+    let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
+    let plan = build_plan(&items, &[], &src, &s).unwrap();
+    assert_eq!(plan.sidecars.len(), 1);
+    assert_eq!(plan.sidecars[0].path, dst.join("a.XMP"));
+    assert!(matches!(plan.sidecars[0].base, SidecarBase::Merge { .. }));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sidecar_owned_by_someone_else_is_not_read() {
+    let t = TempDir::new().unwrap();
+    let path = t.path().join("a.xmp");
+    fs::write(&path, b"<x/>").unwrap();
+    let reason = sidecar::read_existing(&path, Some(u32::MAX - 1)).unwrap_err();
+    assert_eq!(reason, SkipReason::SidecarNotOwned);
+    assert!(sidecar::read_existing(&path, None).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sidecar_owned_by_the_current_user_is_read() {
+    let t = TempDir::new().unwrap();
+    let path = t.path().join("a.xmp");
+    fs::write(&path, b"<x/>").unwrap();
+    let owner = rustix::process::geteuid().as_raw();
+    assert!(
+        sidecar::read_existing(&path, Some(owner))
+            .unwrap()
+            .is_some()
+    );
+}
+
+fn old_sidecar(src: &Path) -> PathBuf {
+    let path = src.join("a.xmp");
+    let content = crate::xmp::render_sidecar(None, &crate::xmp::XmpMetadata::default()).unwrap();
+    fs::write(&path, content).unwrap();
+    path
+}
+
+#[test]
+fn a_move_plans_the_existing_sidecar_even_with_nothing_to_write() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    let old = old_sidecar(&src);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &with_sidecars(settings(Strategy::Move, Some(&dst), "")),
+    )
+    .unwrap();
+    assert!(plan.sidecars.is_empty());
+    assert_eq!(plan.sidecar_move_count(), 1);
+    let moved = &plan.sidecar_moves[0];
+    assert_eq!(moved.media, dst.join("a.jpg"));
+    assert_eq!(moved.source, old);
+    assert_eq!(moved.destination, dst.join("a.xmp"));
+    assert!(old.exists());
+}
+
+#[test]
+fn a_move_merges_into_the_moved_sidecar() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None)];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &with_sidecars(settings(Strategy::Move, Some(&dst), "")),
+    )
+    .unwrap();
+    assert_eq!(plan.sidecar_move_count(), 1);
+    assert!(matches!(plan.sidecars[0].base, SidecarBase::Merge { .. }));
+}
+
+#[test]
+fn a_move_plans_the_sidecar_move_with_sidecar_writing_off() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None)];
+    let plan = build_plan(&items, &[], &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
+    assert_eq!(plan.sidecar_move_count(), 1);
+    assert!(plan.sidecars.is_empty());
+}
+
+#[test]
+fn a_copy_leaves_the_existing_sidecar_where_it_is() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let items = [rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None)];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &with_sidecars(settings(Strategy::Copy, Some(&dst), "")),
+    )
+    .unwrap();
+    assert_eq!(plan.sidecar_move_count(), 0);
+    assert!(matches!(
+        plan.sidecars[0].base,
+        SidecarBase::FromSource { .. }
+    ));
+}
+
+#[test]
+fn organize_in_place_moves_the_sidecar_into_the_new_folder() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.sidecar_moves[0].destination,
+        src.join("2024").join("a.xmp")
+    );
+}
+
+#[test]
+fn a_file_already_in_place_keeps_its_sidecar() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, ""),
+    )
+    .unwrap();
+    assert_eq!(plan.sidecar_move_count(), 0);
+}
+
+#[test]
+fn a_sidecar_already_at_the_destination_is_not_replaced() {
+    let (_t, src, dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    fs::write(dst.join("a.xmp"), b"<other/>").unwrap();
+    let items = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(&items, &[], &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
+    assert_eq!(plan.sidecar_move_count(), 0);
+    assert!(
+        plan.sidecar_problems
+            .iter()
+            .any(|s| matches!(s.reason, SkipReason::SidecarNotMoved(_)))
+    );
+}
+
+#[test]
+fn a_rejected_file_takes_its_sidecar_along() {
+    let (_t, src, _dst) = setup(&["a.jpg"]);
+    old_sidecar(&src);
+    let rejects = [item(&src.join("a.jpg"), day(), &[])];
+    let plan = build_plan(
+        &[],
+        &rejects,
+        &src,
+        &settings(Strategy::Move, Some(&src), ""),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.sidecar_moves[0].destination,
+        src.join(REJECTED_DIR).join("a.xmp")
+    );
+}
+
+#[test]
+fn two_files_sharing_a_base_name_move_only_one_sidecar() {
+    let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
+    old_sidecar(&src);
+    let items = [
+        item(&src.join("a.jpg"), day(), &[]),
+        item(&src.join("a.cr2"), day(), &[]),
+    ];
+    let plan = build_plan(&items, &[], &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
+    assert_eq!(plan.sidecar_move_count(), 1);
+    assert!(
+        plan.sidecar_problems
+            .iter()
+            .any(|s| s.reason == SkipReason::SidecarShared)
+    );
+}
+
+#[test]
+fn one_sidecar_is_never_planned_to_move_to_two_destinations() {
+    let (_t, src, _dst) = setup(&["a.jpg", "a.cr2"]);
+    old_sidecar(&src);
+    let items = [
+        item(&src.join("a.jpg"), day(), &[]),
+        item(&src.join("a.cr2"), CivilDate::new(2023, 1, 2), &[]),
+    ];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert_eq!(plan.sidecar_move_count(), 1);
+    assert!(
+        plan.sidecar_problems
+            .iter()
+            .any(|s| s.reason == SkipReason::SidecarShared)
+    );
 }

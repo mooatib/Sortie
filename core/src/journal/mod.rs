@@ -1,4 +1,6 @@
+mod backups;
 mod copy;
+mod instance_lock;
 mod model;
 mod mv;
 mod recover;
@@ -18,7 +20,9 @@ use crate::db::path_codec::{decode_path, encode_path};
 use crate::hash::QuickHash;
 use crate::plan::OperationPlan;
 
-pub use copy::{CopyError, CopyOutcome, copy_file, hash_file};
+pub use backups::{SweepReport, sweep_backups};
+pub use copy::{CopyError, CopyOutcome, copy_file, copy_file_with, hash_file};
+pub use instance_lock::InstanceLock;
 pub use model::{JournalKind, JournalOp, OpState, RunState};
 pub use mv::{MoveError, MoveOutcome, move_file};
 pub use recover::{RecoverError, RecoverReport, recover_interrupted};
@@ -87,6 +91,17 @@ impl<'a> Journal<'a> {
                 ])?;
                 seq += 1;
             }
+            for moved in &plan.sidecar_moves {
+                insert.execute(params![
+                    run_id,
+                    seq,
+                    JournalKind::SidecarMove.as_str(),
+                    encode_path(&moved.source),
+                    encode_path(&moved.destination),
+                    OpState::Planned.as_str(),
+                ])?;
+                seq += 1;
+            }
             for sidecar in &plan.sidecars {
                 insert.execute(params![
                     run_id,
@@ -113,6 +128,10 @@ impl<'a> Journal<'a> {
 
     pub fn mark_started(&self, op_id: i64) -> Result<(), JournalError> {
         self.set_state(op_id, OpState::Started)
+    }
+
+    pub fn mark_created(&self, op_id: i64) -> Result<(), JournalError> {
+        self.set_state(op_id, OpState::Created)
     }
 
     pub fn mark_done(&self, op_id: i64, size: u64, hash: &QuickHash) -> Result<(), JournalError> {

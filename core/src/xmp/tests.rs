@@ -232,3 +232,28 @@ fn a_prefix_bound_to_another_namespace_is_not_rebound() {
     assert!(out.contains("<dc1:subject>"));
     assert!(!out.contains("<xmp:Rating>"));
 }
+
+#[test]
+fn existing_sidecar_path_finds_other_letter_case() {
+    let t = tempfile::TempDir::new().unwrap();
+    std::fs::write(t.path().join("A.XMP"), b"x").unwrap();
+    assert_eq!(
+        existing_sidecar_path(&t.path().join("A.jpg")),
+        t.path().join("A.XMP")
+    );
+    assert_eq!(
+        existing_sidecar_path(&t.path().join("B.jpg")),
+        t.path().join("B.xmp")
+    );
+}
+
+#[test]
+fn existing_sidecar_path_prefers_the_exact_name() {
+    let t = tempfile::TempDir::new().unwrap();
+    std::fs::write(t.path().join("a.xmp"), b"x").unwrap();
+    std::fs::write(t.path().join("a.XMP"), b"x").unwrap();
+    assert_eq!(
+        existing_sidecar_path(&t.path().join("a.jpg")),
+        t.path().join("a.xmp")
+    );
+}
