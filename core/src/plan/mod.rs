@@ -129,6 +129,8 @@ pub enum SkipReason {
     SidecarUnreadable(String),
     #[error("the sidecar is shared with another file of the same name")]
     SidecarShared,
+    #[error("the sidecar name is taken by another planned file")]
+    SidecarNameTaken,
     #[error("the existing sidecar was not moved along: {0}")]
     SidecarNotMoved(String),
 }
@@ -234,18 +236,18 @@ pub fn build_plan(
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();
     let mut sidecar_claims = sidecar::SidecarClaims::default();
+    let mut deferred: Vec<(&PlanItem, PathBuf, sidecar::SidecarMode)> = Vec::new();
     for item in items {
         let rel = settings.pattern.render(&PatternInput {
             date: item.date,
             tags: &item.tags,
         });
-        let media = plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
-        if let Some(media) = media {
+        if let Some(media) = plan_into(&mut plan, &mut claims, item, base.join(rel), kind) {
             let mode = sidecar::SidecarMode {
                 write: settings.write_sidecars,
                 moves: kind == OpKind::Move,
             };
-            sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media, mode);
+            deferred.push((item, media, mode));
         }
     }
     if settings.move_rejected {
@@ -263,9 +265,12 @@ pub fn build_plan(
                     write: false,
                     moves: true,
                 };
-                sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media, mode);
+                deferred.push((item, media, mode));
             }
         }
+    }
+    for (item, media, mode) in deferred {
+        sidecar::plan_sidecar(&mut plan, &claims, &mut sidecar_claims, item, media, mode);
     }
     Ok(plan)
 }

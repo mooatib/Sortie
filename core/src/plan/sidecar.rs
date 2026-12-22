@@ -137,6 +137,7 @@ fn skip(plan: &mut OperationPlan, item: &PlanItem, reason: SkipReason) {
 
 pub(super) fn plan_sidecar(
     plan: &mut OperationPlan,
+    file_claims: &collide::Claims,
     claims: &mut SidecarClaims,
     item: &PlanItem,
     media: PathBuf,
@@ -155,6 +156,10 @@ pub(super) fn plan_sidecar(
             }
         };
     if !write && !movable {
+        return;
+    }
+    if file_claims.files.contains(&collide::key(&path)) {
+        skip(plan, item, SkipReason::SidecarNameTaken);
         return;
     }
     if movable
