@@ -250,6 +250,19 @@ impl ProcessPanel {
         .detach();
     }
 
+    pub(crate) fn rejected_count(&self) -> usize {
+        let Some(Ok(plan)) = &self.plan else {
+            return 0;
+        };
+        if !self.settings.move_rejected {
+            return 0;
+        }
+        plan.operations
+            .iter()
+            .filter(|op| self.rejects.iter().any(|item| item.path == op.source))
+            .count()
+    }
+
     #[cfg(test)]
     pub(crate) fn finished_head(&self, language: Language) -> Option<String> {
         match &self.run {
@@ -1081,11 +1094,7 @@ impl Render for ProcessPanel {
             }
         };
         let kept = self.items.len();
-        let rejected = if self.settings.move_rejected {
-            self.rejects.len()
-        } else {
-            0
-        };
+        let rejected = self.rejected_count();
         div()
             .id("process-panel")
             .key_context(KEY_CONTEXT)

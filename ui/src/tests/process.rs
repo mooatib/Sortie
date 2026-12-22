@@ -243,3 +243,32 @@ fn finished_report_keeps_the_run_strategy(cx: &mut TestAppContext) {
     settle(vcx);
     assert_eq!(head(vcx).as_deref(), Some("copied"));
 }
+
+fn reject_item(path: std::path::PathBuf) -> sortie_core::plan::PlanItem {
+    sortie_core::plan::PlanItem {
+        path,
+        date: None,
+        tags: sortie_core::TagSet::default(),
+        rating: sortie_core::Rating::default(),
+        label: sortie_core::Label::None,
+    }
+}
+
+#[gpui::test]
+fn header_counts_only_rejects_the_plan_will_move(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["live.jpg", "gone-later.jpg"]);
+    let rejected_dir = fx.photos.join("_rejected");
+    fs::create_dir_all(&rejected_dir).expect("rejected dir");
+    fs::write(rejected_dir.join("already.jpg"), b"x").expect("write already rejected");
+    let rejects = vec![
+        reject_item(fx.photos.join("live.jpg")),
+        reject_item(rejected_dir.join("already.jpg")),
+        reject_item(fx.photos.join("vanished.jpg")),
+    ];
+    let root = fx.photos.clone();
+    let (panel, vcx) = cx.add_window_view(|_window, cx| {
+        crate::process_panel::ProcessPanel::new(root, Vec::new(), rejects, None, cx)
+    });
+    settle(vcx);
+    assert_eq!(panel.read_with(vcx, |p, _| p.rejected_count()), 1);
+}
