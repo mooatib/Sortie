@@ -1,5 +1,6 @@
 use std::io;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use crate::FileEntry;
 
@@ -11,6 +12,21 @@ pub mod grid;
 pub use disk_cache::ThumbnailDiskCache;
 pub use failures::ThumbFailures;
 pub use generate::{DEFAULT_MAX_SIDE, Thumbnail, generate};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThumbStamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl ThumbStamp {
+    pub fn of(entry: &FileEntry) -> Self {
+        Self {
+            size: entry.size,
+            modified: entry.modified,
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbnailError {
@@ -150,5 +166,51 @@ mod tests {
         println!("cold: first {first:.3}s, first 50 {screen:.3}s, all {total:.3}s");
         let (first, screen, total) = run_pool(&entries, &cache, threads, 50);
         println!("warm: first {first:.3}s, first 50 {screen:.3}s, all {total:.3}s");
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::ThumbStamp;
+    use crate::{FileEntry, FileKind};
+
+    fn entry(size: u64, secs: Option<u64>) -> FileEntry {
+        FileEntry {
+            path: "a.jpg".into(),
+            size,
+            modified: secs.map(|s| UNIX_EPOCH + Duration::from_secs(s)),
+            created: None,
+            kind: FileKind::from_path(std::path::Path::new("a.jpg")),
+        }
+    }
+
+    #[test]
+    fn same_size_and_mtime_match() {
+        assert_eq!(
+            ThumbStamp::of(&entry(10, Some(5))),
+            ThumbStamp::of(&entry(10, Some(5)))
+        );
+    }
+
+    #[test]
+    fn changed_size_differs() {
+        assert_ne!(
+            ThumbStamp::of(&entry(10, Some(5))),
+            ThumbStamp::of(&entry(11, Some(5)))
+        );
+    }
+
+    #[test]
+    fn changed_mtime_differs() {
+        assert_ne!(
+            ThumbStamp::of(&entry(10, Some(5))),
+            ThumbStamp::of(&entry(10, Some(6)))
+        );
+        assert_ne!(
+            ThumbStamp::of(&entry(10, Some(5))),
+            ThumbStamp::of(&entry(10, None))
+        );
     }
 }
