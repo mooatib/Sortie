@@ -3,7 +3,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{OperationPlan, PlanItem, PlannedSidecar, SidecarBase, SkipReason, Skipped, collide};
+use super::{
+    OperationPlan, PlanItem, PlannedSidecar, PlannedSidecarMove, SidecarBase, SkipReason, Skipped,
+    collide,
+};
 use crate::tags::Label;
 use crate::xmp::{XmpMetadata, existing_sidecar_path, render_sidecar};
 
@@ -73,10 +76,17 @@ struct Base {
     kind: SidecarBase,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SidecarMode {
+    pub write: bool,
+    pub moves: bool,
+}
+
 fn choose_base(
     target: &Path,
     source_sidecar: &Path,
     owner: Option<u32>,
+    moved: bool,
 ) -> Result<Base, SkipReason> {
     if let Some(bytes) = read_existing(target, owner)? {
         let previous_hash = *blake3::hash(&bytes).as_bytes();
@@ -89,6 +99,14 @@ fn choose_base(
         && let Some(bytes) = read_existing(source_sidecar, owner)?
     {
         let hash = *blake3::hash(&bytes).as_bytes();
+        if moved {
+            return Ok(Base {
+                existing: Some(bytes),
+                kind: SidecarBase::Merge {
+                    previous_hash: hash,
+                },
+            });
+        }
         return Ok(Base {
             existing: Some(bytes),
             kind: SidecarBase::FromSource {
@@ -108,8 +126,9 @@ fn build(
     media: PathBuf,
     path: PathBuf,
     owner: Option<u32>,
+    moved: bool,
 ) -> Result<PlannedSidecar, SkipReason> {
-    let base = choose_base(&path, &existing_sidecar_path(&item.path), owner)?;
+    let base = choose_base(&path, &existing_sidecar_path(&item.path), owner, moved)?;
     let content = render_sidecar(base.existing.as_deref(), &metadata_of(item))
         .map_err(|err| SkipReason::SidecarUnreadable(err.to_string()))?;
     Ok(PlannedSidecar {
@@ -120,28 +139,89 @@ fn build(
     })
 }
 
+fn exists(path: &Path) -> Result<bool, SkipReason> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(SkipReason::SidecarNotMoved(err.to_string())),
+    }
+}
+
+fn check_movable(source: &Path, target: &Path) -> Result<bool, SkipReason> {
+    if !exists(source)? {
+        return Ok(false);
+    }
+    if fs::symlink_metadata(source).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(SkipReason::SidecarNotMoved(
+            "the sidecar is a link".to_string(),
+        ));
+    }
+    if exists(target)? {
+        return Err(SkipReason::SidecarNotMoved(
+            "a sidecar is already at the destination".to_string(),
+        ));
+    }
+    Ok(true)
+}
+
+fn skip(plan: &mut OperationPlan, item: &PlanItem, reason: SkipReason) {
+    plan.sidecar_problems.push(Skipped {
+        source: item.path.clone(),
+        reason,
+    });
+}
+
 pub(super) fn plan_sidecar(
     plan: &mut OperationPlan,
+    file_claims: &collide::Claims,
     claims: &mut SidecarClaims,
     item: &PlanItem,
     media: PathBuf,
+    mode: SidecarMode,
 ) {
-    if !has_something_to_write(item) {
-        return;
-    }
+    let write = mode.write && has_something_to_write(item);
     let path = existing_sidecar_path(&media);
-    if !claims.0.insert(collide::key(&path)) {
-        plan.skipped.push(Skipped {
-            source: item.path.clone(),
-            reason: SkipReason::SidecarShared,
-        });
+    let source_sidecar = existing_sidecar_path(&item.path);
+    let moves = mode.moves && media != item.path && source_sidecar != path;
+    let movable = moves
+        && match check_movable(&source_sidecar, &path) {
+            Ok(found) => found,
+            Err(reason) => {
+                skip(plan, item, reason);
+                false
+            }
+        };
+    if !write && !movable {
         return;
     }
-    match build(item, media, path, current_owner()) {
+    if file_claims.files.contains(&collide::key(&path)) {
+        skip(plan, item, SkipReason::SidecarNameTaken);
+        return;
+    }
+    if movable
+        && !claims
+            .0
+            .insert(format!("source:{}", collide::key(&source_sidecar)))
+    {
+        skip(plan, item, SkipReason::SidecarShared);
+        return;
+    }
+    if !claims.0.insert(collide::key(&path)) {
+        skip(plan, item, SkipReason::SidecarShared);
+        return;
+    }
+    if movable {
+        plan.sidecar_moves.push(PlannedSidecarMove {
+            media: media.clone(),
+            source: source_sidecar,
+            destination: path.clone(),
+        });
+    }
+    if !write {
+        return;
+    }
+    match build(item, media, path, current_owner(), movable) {
         Ok(sidecar) => plan.sidecars.push(sidecar),
-        Err(reason) => plan.skipped.push(Skipped {
-            source: item.path.clone(),
-            reason,
-        }),
+        Err(reason) => skip(plan, item, reason),
     }
 }

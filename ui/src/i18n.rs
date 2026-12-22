@@ -204,11 +204,14 @@ pub enum Text {
     SidecarsToWrite,
     SkippedCount,
     SkippedHeading,
+    SidecarProblemsCount,
+    SidecarProblemsHeading,
     Renamed,
     CloseEsc,
     ProcessSummary,
     CannotCreate,
     RunStoppedUnexpectedly,
+    CloseWhileBusy,
 }
 
 impl Text {
@@ -592,6 +595,16 @@ impl Text {
             ),
             Self::SkippedCount => pick(language, "{count} skipped", "{count} ignoré(s)"),
             Self::SkippedHeading => pick(language, "Skipped ({count})", "Ignorés ({count})"),
+            Self::SidecarProblemsCount => pick(
+                language,
+                "{count} sidecar problem(s)",
+                "{count} problème(s) de sidecar",
+            ),
+            Self::SidecarProblemsHeading => pick(
+                language,
+                "Sidecar problems ({count})",
+                "Problèmes de sidecar ({count})",
+            ),
             Self::Renamed => pick(language, "renamed", "renommé"),
             Self::CloseEsc => pick(language, "Close (Esc)", "Fermer (Échap)"),
             Self::ProcessSummary => pick(
@@ -608,6 +621,11 @@ impl Text {
                 language,
                 "the run stopped unexpectedly",
                 "l'exécution s'est arrêtée de façon inattendue",
+            ),
+            Self::CloseWhileBusy => pick(
+                language,
+                "A run is in progress. Cancel it and wait for it to stop before closing.",
+                "Une exécution est en cours. Annulez-la et attendez son arrêt avant de fermer.",
             ),
         }
     }
@@ -839,11 +857,14 @@ mod tests {
         Text::SidecarsToWrite,
         Text::SkippedCount,
         Text::SkippedHeading,
+        Text::SidecarProblemsCount,
+        Text::SidecarProblemsHeading,
         Text::Renamed,
         Text::CloseEsc,
         Text::ProcessSummary,
         Text::CannotCreate,
         Text::RunStoppedUnexpectedly,
+        Text::CloseWhileBusy,
     ];
 
     const SAME_WORD_IN_BOTH: &[Text] = &[
