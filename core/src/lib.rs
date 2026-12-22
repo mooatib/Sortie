@@ -22,9 +22,10 @@ pub use error::{MetadataError, PreviewError, ScanError};
 pub use file_entry::{FileEntry, FileKind};
 pub use filter::Filter;
 pub use journal::{
-    CancelFlag, CopyError, Journal, JournalError, JournalKind, JournalOp, MoveError, MoveOutcome,
-    OpState, OsTrash, Progress, RecoverError, RecoverReport, RunError, RunReport, RunState, Trash,
-    TrashError, UndoError, UndoReport, execute, move_file, recover_interrupted, undo_run,
+    CancelFlag, CopyError, InstanceLock, Journal, JournalError, JournalKind, JournalOp, MoveError,
+    MoveOutcome, OpState, OsTrash, Progress, RecoverError, RecoverReport, RunError, RunReport,
+    RunState, Trash, TrashError, UndoError, UndoReport, execute, move_file, recover_interrupted,
+    undo_run,
 };
 pub use metadata::{Metadata, read_metadata};
 pub use plan::{
@@ -35,6 +36,6 @@ pub use plan::{
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
-pub use sort::{SortKey, SortOrder, sort_entries};
+pub use sort::{SortKey, SortOrder, sort_entries, sorted_order};
 pub use tags::{Common, Label, Rating, TagError, TagSet, normalize_tag};
 pub use xmp::{XmpError, XmpMetadata, render_sidecar, sidecar_path};

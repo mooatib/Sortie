@@ -44,8 +44,12 @@ enum RunStatus {
     Running {
         cancel: CancelFlag,
         progress: Option<Progress>,
+        strategy: Strategy,
     },
-    Finished(RunReport),
+    Finished {
+        report: RunReport,
+        strategy: Strategy,
+    },
     Failed(String),
 }
 
@@ -105,6 +109,8 @@ fn find_undoable_run(db_path: &Path) -> Option<i64> {
 
 pub struct CloseRequested;
 
+pub struct SourcesChanged;
+
 pub struct ProcessPanel {
     root: PathBuf,
     items: Vec<PlanItem>,
@@ -122,10 +128,13 @@ pub struct ProcessPanel {
     undo_target: Option<i64>,
     plan_consumed: bool,
     sources_moved: bool,
+    items_epoch: u64,
     focus: FocusHandle,
 }
 
 impl EventEmitter<CloseRequested> for ProcessPanel {}
+
+impl EventEmitter<SourcesChanged> for ProcessPanel {}
 
 impl Focusable for ProcessPanel {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -158,6 +167,7 @@ impl ProcessPanel {
             undo_target: None,
             plan_consumed: false,
             sources_moved: false,
+            items_epoch: 0,
             focus: cx.focus_handle(),
         };
         panel.load_dates(cx);
@@ -165,8 +175,27 @@ impl ProcessPanel {
         panel
     }
 
+    pub fn set_items(
+        &mut self,
+        items: Vec<PlanItem>,
+        rejects: Vec<PlanItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.items = items;
+        self.rejects = rejects;
+        self.items_epoch += 1;
+        self.dates_ready = false;
+        self.generation += 1;
+        self.plan = None;
+        self.plan_consumed = false;
+        self.sources_moved = false;
+        self.load_dates(cx);
+        cx.notify();
+    }
+
     fn load_dates(&self, cx: &mut Context<Self>) {
         let mut items = self.items.clone();
+        let epoch = self.items_epoch;
         cx.spawn(async move |this, cx| {
             let items = cx
                 .background_spawn(async move {
@@ -183,6 +212,9 @@ impl ProcessPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if epoch != this.items_epoch {
+                    return;
+                }
                 this.items = items;
                 this.dates_ready = true;
                 this.replan(cx);
@@ -218,7 +250,30 @@ impl ProcessPanel {
         .detach();
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn rejected_count(&self) -> usize {
+        let Some(Ok(plan)) = &self.plan else {
+            return 0;
+        };
+        if !self.settings.move_rejected {
+            return 0;
+        }
+        plan.operations
+            .iter()
+            .filter(|op| self.rejects.iter().any(|item| item.path == op.source))
+            .count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finished_head(&self, language: Language) -> Option<String> {
+        match &self.run {
+            RunStatus::Finished { report, strategy } => {
+                Some(past_word(*strategy, report.done, language).to_string())
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn busy(&self) -> bool {
         matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
     }
 
@@ -258,9 +313,11 @@ impl ProcessPanel {
         let language = Language::current(cx);
         let trash = TrashChoice::current(cx);
         let cancel = CancelFlag::new();
+        let strategy = self.settings.strategy;
         self.run = RunStatus::Running {
             cancel: cancel.clone(),
             progress: None,
+            strategy,
         };
         self.undo = UndoStatus::Idle;
         cx.notify();
@@ -316,16 +373,24 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                self.notice = None;
+                let strategy = match &self.run {
+                    RunStatus::Running { strategy, .. } => *strategy,
+                    _ => self.settings.strategy,
+                };
                 let did_work =
                     matches!(&result, Ok(report) if report.done > 0 || report.sidecars > 0);
                 match result {
-                    Ok(report) => self.run = RunStatus::Finished(report),
+                    Ok(report) => self.run = RunStatus::Finished { report, strategy },
                     Err(message) => self.run = RunStatus::Failed(message),
                 }
                 let moved =
                     did_work && matches!(&self.plan, Some(Ok(plan)) if plan.move_count() > 0);
                 if run_generation == self.generation && moved {
                     self.sources_moved = true;
+                }
+                if moved {
+                    cx.emit(SourcesChanged);
                 }
                 if run_generation == self.generation {
                     self.plan_consumed = true;
@@ -358,10 +423,15 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                let restored = result.is_ok();
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
                 };
+                if restored {
+                    cx.emit(SourcesChanged);
+                }
                 this.run = RunStatus::Idle;
                 this.sources_moved = false;
                 this.refresh_undo_target(cx);
@@ -450,7 +520,11 @@ impl ProcessPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_run(cx);
+        if self.busy() {
+            self.notice = Some(Text::CloseWhileBusy.get(Language::current(cx)).to_string());
+            cx.notify();
+            return;
+        }
         cx.emit(CloseRequested);
     }
 
@@ -477,6 +551,7 @@ impl ProcessPanel {
         let running = matches!(self.run, RunStatus::Running { .. });
         let mut buttons = div().flex().flex_row().gap_2().items_center().child(
             button(palette, "process-run", Text::RunButton.get(language))
+                .debug_selector(|| "process-run".into())
                 .when(!can_run, |b| b.opacity(0.4))
                 .when(can_run, |b| b.bg(palette.primary_bg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
@@ -484,12 +559,14 @@ impl ProcessPanel {
         if running {
             buttons = buttons.child(
                 button(palette, "process-cancel", Text::CancelButton.get(language))
+                    .debug_selector(|| "process-cancel".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
             );
         }
         if let Some(run_id) = self.undo_target {
             buttons = buttons.child(
                 button(palette, "process-undo", Text::UndoLastRun.get(language))
+                    .debug_selector(|| "process-undo".into())
                     .when(busy, |b| b.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.start_undo(cx);
@@ -526,26 +603,26 @@ impl ProcessPanel {
         }
         section = match &self.run {
             RunStatus::Idle => section,
-            RunStatus::Running { progress, .. } => {
-                section.child(div().text_sm().child(match progress {
-                    Some(p) => fill(
-                        Text::RunProgress.get(language),
-                        &[
-                            ("verb", strategy_verb(self.settings.strategy, language)),
-                            ("done", &(p.finished + 1).to_string()),
-                            ("total", &p.total.to_string()),
-                            ("current", &p.current.display().to_string()),
-                        ],
-                    ),
-                    None => Text::Starting.get(language).to_string(),
-                }))
-            }
-            RunStatus::Finished(report) => {
+            RunStatus::Running {
+                progress, strategy, ..
+            } => section.child(div().text_sm().child(match progress {
+                Some(p) => fill(
+                    Text::RunProgress.get(language),
+                    &[
+                        ("verb", strategy_verb(*strategy, language)),
+                        ("done", &(p.finished + 1).to_string()),
+                        ("total", &p.total.to_string()),
+                        ("current", &p.current.display().to_string()),
+                    ],
+                ),
+                None => Text::Starting.get(language).to_string(),
+            })),
+            RunStatus::Finished { report, strategy } => {
                 let head = format!(
                     "{} {} {}, {} {} {}, {} {}{}",
                     report.done,
                     plural(report.done, Text::FileOne, Text::FileMany, language),
-                    past_word(self.settings.strategy, report.done, language),
+                    past_word(*strategy, report.done, language),
                     report.sidecars,
                     plural(
                         report.sidecars,
@@ -638,6 +715,7 @@ impl ProcessPanel {
             let active = self.settings.strategy == strategy;
             strategy_row = strategy_row.child(
                 button(palette, id, label)
+                    .debug_selector(|| format!("process-{id}"))
                     .when(active, |b| b.bg(palette.selection))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_strategy(strategy, cx);
@@ -1016,11 +1094,7 @@ impl Render for ProcessPanel {
             }
         };
         let kept = self.items.len();
-        let rejected = if self.settings.move_rejected {
-            self.rejects.len()
-        } else {
-            0
-        };
+        let rejected = self.rejected_count();
         div()
             .id("process-panel")
             .key_context(KEY_CONTEXT)

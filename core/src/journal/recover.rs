@@ -3,7 +3,7 @@ use std::io;
 
 use rusqlite::Connection;
 
-use super::copy::hash_file;
+use super::copy::{fingerprint, hash_file};
 use super::sidecar::temp_path_for;
 use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState};
 
@@ -22,7 +22,9 @@ pub enum RecoverError {
 pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverError> {
     let journal = Journal::new(conn);
     let mut report = RecoverReport::default();
-    for op in journal.ops_in_state(OpState::Started)? {
+    let mut interrupted = journal.ops_in_state(OpState::Started)?;
+    interrupted.extend(journal.ops_in_state(OpState::Created)?);
+    for op in interrupted {
         let completed = match op.kind {
             JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Move => recover_move(&journal, &op)?,
@@ -94,6 +96,14 @@ fn recover_copy(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalEr
             journal.mark_done(op.id, size, &hash)?;
             Ok(true)
         }
+        (_, Some(_)) if op.state == OpState::Created => {
+            let _ = fs::remove_file(&op.destination);
+            journal.mark_failed(
+                op.id,
+                "interrupted: the partial copy was removed because the journal proved it was created by this run",
+            )?;
+            Ok(false)
+        }
         _ => {
             journal.mark_failed(
                 op.id,
@@ -111,10 +121,19 @@ fn recover_move(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalEr
         .as_deref()
         .is_some_and(|path| fs::symlink_metadata(path).is_ok());
     match (destination, source_present) {
-        (Ok(meta), false) => {
-            journal.mark_done(op.id, meta.len(), &[0; 32])?;
-            Ok(true)
-        }
+        (Ok(_), false) => match fingerprint(&op.destination) {
+            Ok((size, hash)) => {
+                journal.mark_done(op.id, size, &hash)?;
+                Ok(true)
+            }
+            Err(_) => {
+                journal.mark_failed(
+                    op.id,
+                    "interrupted: the moved file could not be read to verify it",
+                )?;
+                Ok(false)
+            }
+        },
         (Err(_), true) => {
             journal.mark_failed(op.id, "interrupted before the file was moved")?;
             Ok(false)
