@@ -47,6 +47,20 @@ pub fn sort_by_entry<T>(
     });
 }
 
+pub fn sorted_order(entries: &[FileEntry], key: SortKey, order: SortOrder) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..entries.len()).collect();
+    indices.sort_by(|&a, &b| {
+        let (a, b) = (&entries[a], &entries[b]);
+        let primary = compare_by_key(a, b, key);
+        let ordered = match order {
+            SortOrder::Ascending => primary,
+            SortOrder::Descending => primary.reverse(),
+        };
+        ordered.then_with(|| a.path.cmp(&b.path))
+    });
+    indices
+}
+
 fn compare_by_key(a: &FileEntry, b: &FileEntry, key: SortKey) -> Ordering {
     match key {
         SortKey::Name => natural_cmp(&a.name_lossy(), &b.name_lossy()),
@@ -54,7 +68,7 @@ fn compare_by_key(a: &FileEntry, b: &FileEntry, key: SortKey) -> Ordering {
         SortKey::Size => a.size.cmp(&b.size),
         SortKey::Type => kind_rank(a.kind)
             .cmp(&kind_rank(b.kind))
-            .then_with(|| a.extension_lossy().cmp(&b.extension_lossy())),
+            .then_with(|| a.extension_cmp(b)),
     }
 }
 
@@ -182,6 +196,43 @@ mod tests {
         ];
         sort_entries(&mut v, SortKey::Modified, SortOrder::Ascending);
         assert_eq!(names(&v), vec!["none", "old", "new"]);
+    }
+
+    #[test]
+    fn sorted_order_matches_sort_entries() {
+        let entries = vec![
+            entry("movie.mp4", 5, Some(3)),
+            entry("notes.TXT", 1, None),
+            entry("photo.jpg", 9, Some(1)),
+            entry("shot.raf", 2, Some(2)),
+            entry("art.PNG", 7, Some(4)),
+        ];
+        for key in [
+            SortKey::Name,
+            SortKey::Modified,
+            SortKey::Size,
+            SortKey::Type,
+        ] {
+            for order in [SortOrder::Ascending, SortOrder::Descending] {
+                let mut expected = entries.clone();
+                sort_entries(&mut expected, key, order);
+                let permuted: Vec<FileEntry> = sorted_order(&entries, key, order)
+                    .into_iter()
+                    .map(|ix| entries[ix].clone())
+                    .collect();
+                assert_eq!(permuted, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn extension_compare_ignores_case_without_changing_order() {
+        let upper = entry("a.JPG", 1, None);
+        let lower = entry("b.jpg", 1, None);
+        let other = entry("c.png", 1, None);
+        assert_eq!(upper.extension_cmp(&lower), Ordering::Equal);
+        assert_eq!(upper.extension_cmp(&other), Ordering::Less);
+        assert_eq!(other.extension_cmp(&entry("d", 1, None)), Ordering::Greater);
     }
 
     #[test]

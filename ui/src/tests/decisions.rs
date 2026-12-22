@@ -1,6 +1,6 @@
 use gpui::{TestAppContext, VisualTestContext};
 use sortie_core::db::load;
-use sortie_core::{Decision, ScanOptions, scan};
+use sortie_core::{CancelFlag, Decision, ScanOptions, scan};
 
 use super::{Fixture, open_window, settle};
 
@@ -21,6 +21,7 @@ fn scanned(fx: &Fixture) -> Vec<sortie_core::FileEntry> {
         ScanOptions {
             include_subfolders: false,
         },
+        &CancelFlag::new(),
     )
     .entries
 }

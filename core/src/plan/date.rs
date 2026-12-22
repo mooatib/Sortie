@@ -1,5 +1,21 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const SECONDS_PER_DAY: u64 = 86_400;
+const EPOCH_SHIFT_DAYS: i64 = 719_468;
+const DAYS_PER_ERA: i64 = 146_097;
+const YEARS_PER_ERA: i64 = 400;
+const DAYS_PER_YEAR: i64 = 365;
+const DAYS_PER_4_YEARS: i64 = 1_460;
+const DAYS_PER_CENTURY: i64 = 36_524;
+const DAYS_PER_ERA_MINUS_ONE: i64 = 146_096;
+const MARCH_BASED_MONTH_SPAN: i64 = 153;
+const MARCH_BASED_MONTH_SCALE: i64 = 5;
+const MARCH_BASED_MONTH_BIAS: i64 = 2;
+const MARCH_BASED_MONTHS_BEFORE_NEW_YEAR: i64 = 10;
+const MARCH_BASED_FIRST_MONTH: i64 = 3;
+const MONTHS_PER_YEAR_MINUS_MARCH_SHIFT: i64 = 9;
+const LAST_JANUARY_FEBRUARY_MONTH: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CivilDate {
     pub year: i32,
@@ -29,11 +45,11 @@ impl CivilDate {
 
     pub fn from_system_time(time: SystemTime) -> Option<Self> {
         let days = match time.duration_since(UNIX_EPOCH) {
-            Ok(after) => i64::try_from(after.as_secs() / 86_400).ok()?,
+            Ok(after) => i64::try_from(after.as_secs() / SECONDS_PER_DAY).ok()?,
             Err(before) => {
                 let back = before.duration();
-                let whole = back.as_secs() / 86_400;
-                let partial = back != Duration::from_secs(whole * 86_400);
+                let whole = back.as_secs() / SECONDS_PER_DAY;
+                let partial = back != Duration::from_secs(whole * SECONDS_PER_DAY);
                 -i64::try_from(whole).ok()? - i64::from(partial)
             }
         };
@@ -41,15 +57,34 @@ impl CivilDate {
     }
 
     pub fn from_days_since_epoch(days: i64) -> Option<Self> {
-        let z = days.checked_add(719_468)?;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = u32::try_from(doy - (153 * mp + 2) / 5 + 1).ok()?;
-        let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).ok()?;
-        let year = i32::try_from(yoe + era * 400 + i64::from(month <= 2)).ok()?;
+        let z = days.checked_add(EPOCH_SHIFT_DAYS)?;
+        let era = z.div_euclid(DAYS_PER_ERA);
+        let day_of_era = z.rem_euclid(DAYS_PER_ERA);
+        let year_of_era = (day_of_era - day_of_era / DAYS_PER_4_YEARS
+            + day_of_era / DAYS_PER_CENTURY
+            - day_of_era / DAYS_PER_ERA_MINUS_ONE)
+            / DAYS_PER_YEAR;
+        let day_of_year =
+            day_of_era - (DAYS_PER_YEAR * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let month_index = (MARCH_BASED_MONTH_SCALE * day_of_year + MARCH_BASED_MONTH_BIAS)
+            / MARCH_BASED_MONTH_SPAN;
+        let day = u32::try_from(
+            day_of_year
+                - (MARCH_BASED_MONTH_SPAN * month_index + MARCH_BASED_MONTH_BIAS)
+                    / MARCH_BASED_MONTH_SCALE
+                + 1,
+        )
+        .ok()?;
+        let month = u32::try_from(if month_index < MARCH_BASED_MONTHS_BEFORE_NEW_YEAR {
+            month_index + MARCH_BASED_FIRST_MONTH
+        } else {
+            month_index - MONTHS_PER_YEAR_MINUS_MARCH_SHIFT
+        })
+        .ok()?;
+        let year = i32::try_from(
+            year_of_era + era * YEARS_PER_ERA + i64::from(month <= LAST_JANUARY_FEBRUARY_MONTH),
+        )
+        .ok()?;
         Self::new(year, month, day)
     }
 }
