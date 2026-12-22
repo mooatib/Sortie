@@ -446,7 +446,7 @@ impl SortieWindow {
     fn apply_scan(
         &mut self,
         generation: u64,
-        mut outcome: ScanOutcome,
+        outcome: ScanOutcome,
         used: (SortKey, SortOrder),
         cx: &mut Context<Self>,
     ) {
@@ -458,11 +458,12 @@ impl SortieWindow {
         self.skipped_symlinks = outcome.skipped_symlinks;
         self.notice = outcome.notice;
         let current = self.list.read(cx).sort_state();
-        if current != used {
-            outcome.session.sort(current.0, current.1);
-        }
-        self.list
-            .update(cx, |list, cx| list.set_session(outcome.session, cx));
+        self.list.update(cx, |list, cx| {
+            list.set_session(outcome.session, cx);
+            if current != used {
+                list.resort(cx);
+            }
+        });
         cx.notify();
     }
 

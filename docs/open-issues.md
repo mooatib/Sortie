@@ -4,7 +4,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 ## From the code review of the folder list (Step 1, PR #4)
 
-- **Sorting runs on the UI thread.** `FileListView::sort_by` sorts every entry on the UI thread on each header click, which CLAUDE.md forbids for blocking work. The Type sort also allocates a `String` per comparison (`extension_lossy` in `file_entry.rs`, called from `sort.rs`). Fix: move the sort to the background executor, or compare extensions without allocating. The earlier decision to sort on the UI thread was recorded in a `file_list.rs` comment that has since been removed, so the decision itself needs revisiting first.
 
 ## From RAW preview (Phase B step 5, PR #11)
 

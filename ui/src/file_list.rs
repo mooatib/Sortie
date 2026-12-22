@@ -17,7 +17,7 @@ use sortie_core::thumbnail::generate::is_supported as thumbnail_supported;
 use sortie_core::thumbnail::{self, DEFAULT_MAX_SIDE, ThumbnailDiskCache, grid};
 use sortie_core::{
     Decision, FileEntry, Filter, Label, Rating, Row, Selection, SelectionSummary, Session, SortKey,
-    SortOrder,
+    SortOrder, sorted_order,
 };
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -53,6 +53,7 @@ pub struct FileListView {
     selection: Selection,
     key: SortKey,
     order: SortOrder,
+    sort_generation: u64,
     scroll: UniformListScrollHandle,
     mode: ViewMode,
     grid_scroll: UniformListScrollHandle,
@@ -77,6 +78,7 @@ impl FileListView {
             selection: Selection::new(),
             key: SortKey::Name,
             order: SortOrder::Ascending,
+            sort_generation: 0,
             scroll: UniformListScrollHandle::new(),
             mode: ViewMode::List,
             grid_scroll: UniformListScrollHandle::new(),
@@ -126,6 +128,7 @@ impl FileListView {
 
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
         self.prune_disk_cache(cx);
+        self.sort_generation += 1;
         let before = self.selected_path();
         self.session = session;
         self.selection.clear();
@@ -152,13 +155,42 @@ impl FileListView {
     }
 
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        let before = self.selected_path();
         self.order = if key == self.key {
             self.order.flipped()
         } else {
             SortOrder::Ascending
         };
         self.key = key;
+        self.resort(cx);
+    }
+
+    pub fn resort(&mut self, cx: &mut Context<Self>) {
+        self.sort_generation += 1;
+        let generation = self.sort_generation;
+        let (key, order) = (self.key, self.order);
+        let entries: Vec<FileEntry> = self
+            .session
+            .rows()
+            .iter()
+            .map(|row| row.entry.clone())
+            .collect();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let permutation = cx
+                .background_spawn(async move { sorted_order(&entries, key, order) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.apply_sorted(generation, &permutation, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn apply_sorted(&mut self, generation: u64, permutation: &[usize], cx: &mut Context<Self>) {
+        if generation != self.sort_generation {
+            return;
+        }
+        let before = self.selected_path();
         let wanted: HashMap<PathBuf, usize> = self
             .selection
             .rows()
@@ -167,7 +199,9 @@ impl FileListView {
             .chain(self.selection.cursor())
             .filter_map(|ix| Some((self.session.rows().get(ix)?.entry.path.clone(), ix)))
             .collect();
-        self.session.sort(self.key, self.order);
+        if !self.session.apply_order(permutation) {
+            return;
+        }
         let mut moved: HashMap<usize, usize> = HashMap::new();
         if !wanted.is_empty() {
             for (new_ix, row) in self.session.rows().iter().enumerate() {
