@@ -22,7 +22,7 @@ use crate::actions::{
 };
 use crate::file_list::{FileListView, SelectionChanged, ViewMode};
 use crate::i18n::{Language, Text, fill};
-use crate::process_panel::{CloseRequested, ProcessPanel};
+use crate::process_panel::{CloseRequested, ProcessPanel, SourcesChanged};
 use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::theme::{Mode, Palette};
@@ -196,6 +196,12 @@ impl SortieWindow {
                 cx.notify();
             },
         )
+        .detach();
+        cx.subscribe(&panel, |this, _panel, _event: &SourcesChanged, cx| {
+            if let Some(folder) = this.folder.clone() {
+                this.scan(folder, cx);
+            }
+        })
         .detach();
         let handle = panel.focus_handle(cx);
         window.focus(&handle, cx);
@@ -387,6 +393,10 @@ impl SortieWindow {
 
     fn start_scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.process = None;
+        self.scan(folder, cx);
+    }
+
+    fn scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.scan_cancel.cancel();
         self.scan_cancel = CancelFlag::new();
         let cancel = self.scan_cancel.clone();
@@ -477,6 +487,16 @@ impl SortieWindow {
         self.skipped_symlinks = outcome.skipped_symlinks;
         self.notice = outcome.notice;
         let current = self.list.read(cx).sort_state();
+        if let Some(panel) = self.process.clone() {
+            let rows = outcome.session.rows();
+            let items = keep_items(rows, |row| {
+                row.entry.modified.and_then(CivilDate::from_system_time)
+            });
+            let rejects = reject_items(rows, |row| {
+                row.entry.modified.and_then(CivilDate::from_system_time)
+            });
+            panel.update(cx, |panel, cx| panel.set_items(items, rejects, cx));
+        }
         self.list.update(cx, |list, cx| {
             list.set_session(outcome.session, cx);
             if current != used {

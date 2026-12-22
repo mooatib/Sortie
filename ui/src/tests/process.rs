@@ -105,6 +105,34 @@ fn copy_run_then_undo(cx: &mut TestAppContext) {
     assert_eq!(jpgs_under(&fx.photos), 2, "originals must stay in place");
 }
 
+#[gpui::test]
+fn move_run_and_undo_refresh_the_grid(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    assert_eq!(visible(&view, vcx), 2);
+
+    vcx.simulate_keystrokes("down");
+    vcx.simulate_keystrokes("x");
+    vcx.simulate_keystrokes("secondary-e");
+    settle(vcx);
+
+    vcx.simulate_keystrokes("secondary-enter");
+    settle(vcx);
+    assert_eq!(jpgs_under(&fx.photos), 2);
+    assert!(fx.photos.join("_rejected").is_dir());
+    assert_eq!(visible(&view, vcx), 1, "grid should drop the moved file");
+    assert!(view.read_with(vcx, |this, _| this.process().is_some()));
+
+    vcx.simulate_keystrokes("secondary-z");
+    settle(vcx);
+    assert_eq!(visible(&view, vcx), 2, "grid should list the restored file");
+    assert!(view.read_with(vcx, |this, _| this.process().is_some()));
+}
+
+fn visible(view: &gpui::Entity<crate::SortieWindow>, vcx: &mut gpui::VisualTestContext) -> usize {
+    view.read_with(vcx, |this, cx| this.list().read(cx).visible_count())
+}
+
 fn open_panel_with_target<'a>(
     cx: &'a mut TestAppContext,
     fx: &Fixture,
