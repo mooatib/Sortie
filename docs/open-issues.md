@@ -40,7 +40,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **Embedded XMP is untouched.** Only sidecars are written, so tags are not visible to tools that read metadata inside the image. Embedded XMP/IPTC is deferred (see CLAUDE.md open decisions).
 - **The sidecar format was not checked against Lightroom, digiKam or darktable**, and sidecars were not written or undone by hand in a window.
 - **Merging never clears.** A removed tag, a rating set back to zero or a label set back to none does not clear the value already in an existing sidecar, and the reject marker (rating -1) is not written or removed.
-- **Sidecar problems are listed under skipped** while the media file's own operation still runs.
 - **Sidecar targets are matched case-sensitively and ownership is not checked.** A `A.XMP` on a case-sensitive disk is not seen as the target, and a sidecar owned by another user is merged as long as it can be read and replaced.
 - **A nested `rdf:Description` is left as it is.** Only top-level descriptions have their rating, label and subject merged.
 

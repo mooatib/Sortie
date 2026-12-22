@@ -175,6 +175,7 @@ pub struct OperationPlan {
     pub sidecar_moves: Vec<PlannedSidecarMove>,
     pub sidecars: Vec<PlannedSidecar>,
     pub skipped: Vec<Skipped>,
+    pub sidecar_problems: Vec<Skipped>,
     pub dirs_to_create: Vec<PathBuf>,
 }
 

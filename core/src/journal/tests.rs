@@ -95,6 +95,7 @@ fn plan_of(ops: Vec<PlannedOp>, dirs: Vec<PathBuf>) -> OperationPlan {
         sidecar_moves: Vec::new(),
         sidecars: Vec::new(),
         skipped: Vec::new(),
+        sidecar_problems: Vec::new(),
         dirs_to_create: dirs,
     }
 }
@@ -1079,6 +1080,7 @@ fn plan_with_sidecars(
         sidecar_moves: Vec::new(),
         sidecars,
         skipped: Vec::new(),
+        sidecar_problems: Vec::new(),
         dirs_to_create: Vec::new(),
     }
 }

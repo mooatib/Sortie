@@ -129,7 +129,7 @@ fn check_movable(source: &Path, target: &Path) -> Result<bool, SkipReason> {
 }
 
 fn skip(plan: &mut OperationPlan, item: &PlanItem, reason: SkipReason) {
-    plan.skipped.push(Skipped {
+    plan.sidecar_problems.push(Skipped {
         source: item.path.clone(),
         reason,
     });

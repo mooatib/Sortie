@@ -886,9 +886,12 @@ fn sidecar_name_taken_by_a_planned_media_file_is_skipped_at_plan_time() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert_eq!(plan.operations.len(), 2);
     assert!(plan.sidecars.is_empty());
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
-    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarNameTaken);
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.jpg"));
+    assert_eq!(
+        plan.sidecar_problems[0].reason,
+        SkipReason::SidecarNameTaken
+    );
 }
 
 #[test]
@@ -901,11 +904,14 @@ fn media_file_planned_before_its_clashing_sidecar_is_also_detected() {
     let s = with_sidecars(settings(Strategy::Copy, Some(&dst), ""));
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert!(plan.sidecars.is_empty());
-    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarNameTaken);
+    assert_eq!(
+        plan.sidecar_problems[0].reason,
+        SkipReason::SidecarNameTaken
+    );
 }
 
 #[test]
-fn shared_base_name_gives_one_sidecar_and_one_skip() {
+fn shared_base_name_gives_one_sidecar_and_one_problem() {
     let (_t, src, dst) = setup(&["a.jpg", "a.cr2"]);
     let items = [
         rated(item(&src.join("a.jpg"), day(), &[]), 3, Label::None),
@@ -916,9 +922,10 @@ fn shared_base_name_gives_one_sidecar_and_one_skip() {
     assert_eq!(plan.operations.len(), 2);
     assert_eq!(plan.sidecars.len(), 1);
     assert_eq!(plan.sidecars[0].media, dst.join("a.jpg"));
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.cr2"));
-    assert_eq!(plan.skipped[0].reason, SkipReason::SidecarShared);
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.cr2"));
+    assert_eq!(plan.sidecar_problems[0].reason, SkipReason::SidecarShared);
 }
 
 #[test]
@@ -964,7 +971,7 @@ fn sidecar_next_to_the_source_is_merged_but_left_alone() {
 }
 
 #[test]
-fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
+fn malformed_existing_sidecar_becomes_a_sidecar_problem_and_the_media_still_moves() {
     let (_t, src, dst) = setup(&["a.jpg"]);
     fs::write(dst.join("a.xmp"), b"<broken").unwrap();
     let items = [rated(item(&src.join("a.jpg"), day(), &[]), 2, Label::None)];
@@ -972,10 +979,11 @@ fn malformed_existing_sidecar_becomes_a_skip_and_the_media_still_moves() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert_eq!(plan.operations.len(), 1);
     assert!(plan.sidecars.is_empty());
-    assert_eq!(plan.skipped.len(), 1);
-    assert_eq!(plan.skipped[0].source, src.join("a.jpg"));
+    assert!(plan.skipped.is_empty());
+    assert_eq!(plan.sidecar_problems.len(), 1);
+    assert_eq!(plan.sidecar_problems[0].source, src.join("a.jpg"));
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }
@@ -991,7 +999,7 @@ fn a_linked_sidecar_is_not_touched() {
     let plan = build_plan(&items, &[], &src, &s).unwrap();
     assert!(plan.sidecars.is_empty());
     assert!(matches!(
-        plan.skipped[0].reason,
+        plan.sidecar_problems[0].reason,
         SkipReason::SidecarUnreadable(_)
     ));
 }
@@ -1150,7 +1158,7 @@ fn a_sidecar_already_at_the_destination_is_not_replaced() {
     let plan = build_plan(&items, &[], &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
     assert_eq!(plan.sidecar_move_count(), 0);
     assert!(
-        plan.skipped
+        plan.sidecar_problems
             .iter()
             .any(|s| matches!(s.reason, SkipReason::SidecarNotMoved(_)))
     );
@@ -1185,7 +1193,7 @@ fn two_files_sharing_a_base_name_move_only_one_sidecar() {
     let plan = build_plan(&items, &[], &src, &settings(Strategy::Move, Some(&dst), "")).unwrap();
     assert_eq!(plan.sidecar_move_count(), 1);
     assert!(
-        plan.skipped
+        plan.sidecar_problems
             .iter()
             .any(|s| s.reason == SkipReason::SidecarShared)
     );
@@ -1208,7 +1216,7 @@ fn one_sidecar_is_never_planned_to_move_to_two_destinations() {
     .unwrap();
     assert_eq!(plan.sidecar_move_count(), 1);
     assert!(
-        plan.skipped
+        plan.sidecar_problems
             .iter()
             .any(|s| s.reason == SkipReason::SidecarShared)
     );
