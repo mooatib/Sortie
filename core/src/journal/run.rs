@@ -42,6 +42,7 @@ pub struct RunReport {
     pub run_id: i64,
     pub done: usize,
     pub sidecars: usize,
+    pub sidecar_moves: usize,
     pub failed: Vec<(PathBuf, String)>,
     pub cancelled: bool,
 }
@@ -71,12 +72,14 @@ pub fn execute(
         run_id,
         done: 0,
         sidecars: 0,
+        sidecar_moves: 0,
         failed: Vec::new(),
         cancelled: false,
     };
     let mut finished = 0;
     let mut processed: HashSet<PathBuf> = HashSet::new();
     let mut planned_sidecars = plan.sidecars.iter();
+    let mut planned_moves = plan.sidecar_moves.iter();
     let planned_destinations: HashSet<&Path> = plan
         .operations
         .iter()
@@ -101,6 +104,21 @@ pub fn execute(
                     processed.insert(op.destination.clone());
                 }
                 finished += 1;
+            }
+            JournalKind::SidecarMove => {
+                let Some(planned) = planned_moves.next() else {
+                    continue;
+                };
+                if media_ready(&planned_destinations, &processed, &planned.media) {
+                    let before = report.done;
+                    transfer_one(&journal, trash, op, &mut report)?;
+                    if report.done > before {
+                        report.done -= 1;
+                        report.sidecar_moves += 1;
+                    }
+                } else {
+                    skip_sidecar(&journal, op)?;
+                }
             }
             JournalKind::Sidecar => {
                 let Some(planned) = planned_sidecars.next() else {
@@ -171,7 +189,7 @@ pub(super) fn transfer_one(
         return Ok(());
     }
     let outcome = match op.kind {
-        JournalKind::Move => move_file(source, &op.destination, trash)
+        JournalKind::Move | JournalKind::SidecarMove => move_file(source, &op.destination, trash)
             .map(|moved| (moved.size, moved.hash))
             .map_err(|err| err.to_string()),
         _ => copy_file_with(source, &op.destination, &mut || {
