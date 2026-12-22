@@ -38,4 +38,4 @@ pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
 pub use sort::{SortKey, SortOrder, sort_entries, sorted_order};
 pub use tags::{Common, Label, Rating, TagError, TagSet, normalize_tag};
-pub use xmp::{XmpError, XmpMetadata, render_sidecar, sidecar_path};
+pub use xmp::{XmpError, XmpMetadata, existing_sidecar_path, render_sidecar, sidecar_path};

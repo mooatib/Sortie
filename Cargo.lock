@@ -5030,6 +5030,7 @@ dependencies = [
  "kamadak-exif",
  "quick-xml",
  "rusqlite",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
  "trash",
