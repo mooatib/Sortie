@@ -3,7 +3,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{OperationPlan, PlanItem, PlannedSidecar, SidecarBase, SkipReason, Skipped, collide};
+use super::{
+    OperationPlan, PlanItem, PlannedSidecar, PlannedSidecarMove, SidecarBase, SkipReason, Skipped,
+    collide,
+};
 use crate::tags::Label;
 use crate::xmp::{XmpMetadata, render_sidecar, sidecar_path};
 
@@ -43,7 +46,13 @@ struct Base {
     kind: SidecarBase,
 }
 
-fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason> {
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SidecarMode {
+    pub write: bool,
+    pub moves: bool,
+}
+
+fn choose_base(target: &Path, source_sidecar: &Path, moved: bool) -> Result<Base, SkipReason> {
     if let Some(bytes) = read_existing(target)? {
         let previous_hash = *blake3::hash(&bytes).as_bytes();
         return Ok(Base {
@@ -55,6 +64,14 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
         && let Some(bytes) = read_existing(source_sidecar)?
     {
         let hash = *blake3::hash(&bytes).as_bytes();
+        if moved {
+            return Ok(Base {
+                existing: Some(bytes),
+                kind: SidecarBase::Merge {
+                    previous_hash: hash,
+                },
+            });
+        }
         return Ok(Base {
             existing: Some(bytes),
             kind: SidecarBase::FromSource {
@@ -69,8 +86,13 @@ fn choose_base(target: &Path, source_sidecar: &Path) -> Result<Base, SkipReason>
     })
 }
 
-fn build(item: &PlanItem, media: PathBuf, path: PathBuf) -> Result<PlannedSidecar, SkipReason> {
-    let base = choose_base(&path, &sidecar_path(&item.path))?;
+fn build(
+    item: &PlanItem,
+    media: PathBuf,
+    path: PathBuf,
+    moved: bool,
+) -> Result<PlannedSidecar, SkipReason> {
+    let base = choose_base(&path, &sidecar_path(&item.path), moved)?;
     let content = render_sidecar(base.existing.as_deref(), &metadata_of(item))
         .map_err(|err| SkipReason::SidecarUnreadable(err.to_string()))?;
     Ok(PlannedSidecar {
@@ -81,28 +103,89 @@ fn build(item: &PlanItem, media: PathBuf, path: PathBuf) -> Result<PlannedSideca
     })
 }
 
+fn exists(path: &Path) -> Result<bool, SkipReason> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(SkipReason::SidecarNotMoved(err.to_string())),
+    }
+}
+
+fn check_movable(source: &Path, target: &Path) -> Result<bool, SkipReason> {
+    if !exists(source)? {
+        return Ok(false);
+    }
+    if fs::symlink_metadata(source).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(SkipReason::SidecarNotMoved(
+            "the sidecar is a link".to_string(),
+        ));
+    }
+    if exists(target)? {
+        return Err(SkipReason::SidecarNotMoved(
+            "a sidecar is already at the destination".to_string(),
+        ));
+    }
+    Ok(true)
+}
+
+fn skip(plan: &mut OperationPlan, item: &PlanItem, reason: SkipReason) {
+    plan.sidecar_problems.push(Skipped {
+        source: item.path.clone(),
+        reason,
+    });
+}
+
 pub(super) fn plan_sidecar(
     plan: &mut OperationPlan,
+    file_claims: &collide::Claims,
     claims: &mut SidecarClaims,
     item: &PlanItem,
     media: PathBuf,
+    mode: SidecarMode,
 ) {
-    if !has_something_to_write(item) {
-        return;
-    }
+    let write = mode.write && has_something_to_write(item);
     let path = sidecar_path(&media);
-    if !claims.0.insert(collide::key(&path)) {
-        plan.sidecar_problems.push(Skipped {
-            source: item.path.clone(),
-            reason: SkipReason::SidecarShared,
-        });
+    let source_sidecar = sidecar_path(&item.path);
+    let moves = mode.moves && media != item.path && source_sidecar != path;
+    let movable = moves
+        && match check_movable(&source_sidecar, &path) {
+            Ok(found) => found,
+            Err(reason) => {
+                skip(plan, item, reason);
+                false
+            }
+        };
+    if !write && !movable {
         return;
     }
-    match build(item, media, path) {
+    if file_claims.files.contains(&collide::key(&path)) {
+        skip(plan, item, SkipReason::SidecarNameTaken);
+        return;
+    }
+    if movable
+        && !claims
+            .0
+            .insert(format!("source:{}", collide::key(&source_sidecar)))
+    {
+        skip(plan, item, SkipReason::SidecarShared);
+        return;
+    }
+    if !claims.0.insert(collide::key(&path)) {
+        skip(plan, item, SkipReason::SidecarShared);
+        return;
+    }
+    if movable {
+        plan.sidecar_moves.push(PlannedSidecarMove {
+            media: media.clone(),
+            source: source_sidecar,
+            destination: path.clone(),
+        });
+    }
+    if !write {
+        return;
+    }
+    match build(item, media, path, movable) {
         Ok(sidecar) => plan.sidecars.push(sidecar),
-        Err(reason) => plan.sidecar_problems.push(Skipped {
-            source: item.path.clone(),
-            reason,
-        }),
+        Err(reason) => skip(plan, item, reason),
     }
 }

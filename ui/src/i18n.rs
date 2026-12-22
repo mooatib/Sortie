@@ -211,6 +211,7 @@ pub enum Text {
     ProcessSummary,
     CannotCreate,
     RunStoppedUnexpectedly,
+    CloseWhileBusy,
 }
 
 impl Text {
@@ -621,6 +622,11 @@ impl Text {
                 "the run stopped unexpectedly",
                 "l'exécution s'est arrêtée de façon inattendue",
             ),
+            Self::CloseWhileBusy => pick(
+                language,
+                "A run is in progress. Cancel it and wait for it to stop before closing.",
+                "Une exécution est en cours. Annulez-la et attendez son arrêt avant de fermer.",
+            ),
         }
     }
 }
@@ -858,6 +864,7 @@ mod tests {
         Text::ProcessSummary,
         Text::CannotCreate,
         Text::RunStoppedUnexpectedly,
+        Text::CloseWhileBusy,
     ];
 
     const SAME_WORD_IN_BOTH: &[Text] = &[
