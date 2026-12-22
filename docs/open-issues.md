@@ -48,10 +48,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **The Process header counts rejects from the session, not the plan.** Files already in `_rejected` or vanished are counted although the plan skips them. Fix: build the count from the `OperationPlan`. Found in `ui/src/process_panel.rs`.
 - **Reject moves were not run by hand in a window.**
 
-## From the comment removal (PR #18)
-
-- **Magic numbers lost their explanations.** Stripping comments left unexplained constants: `8 + 2 + 12 + 8` and the TIFF test bytes in `core/src/preview/raw.rs` and `decode.rs`, and the civil-date arithmetic in `format.rs` and `plan/date.rs`. Fix: named constants or helper functions, as CLAUDE.md asks.
-
 ## From XMP sidecars (Phase D step 9e)
 
 - **Existing sidecars next to moved sources are not moved along.** A Move or Organize run merges the source's `<name>.xmp` into the new sidecar at the destination but leaves the old one in the source folder. Files with no rating, label or tags get no new sidecar, so their existing sidecar is left behind too. Fix: plan a move of the old sidecar, with undo.
