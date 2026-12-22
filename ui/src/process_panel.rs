@@ -218,7 +218,7 @@ impl ProcessPanel {
         .detach();
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
     }
 
@@ -316,6 +316,7 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                self.notice = None;
                 let did_work =
                     matches!(&result, Ok(report) if report.done > 0 || report.sidecars > 0);
                 match result {
@@ -358,6 +359,7 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.notice = None;
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
@@ -450,7 +452,11 @@ impl ProcessPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_run(cx);
+        if self.busy() {
+            self.notice = Some(Text::CloseWhileBusy.get(Language::current(cx)).to_string());
+            cx.notify();
+            return;
+        }
         cx.emit(CloseRequested);
     }
 
