@@ -1,6 +1,7 @@
 mod actions;
 mod file_list;
 mod i18n;
+mod job_counter;
 mod left_panel;
 mod process_panel;
 mod right_panel;

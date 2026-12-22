@@ -5,10 +5,12 @@ use std::time::SystemTime;
 use crate::FileEntry;
 
 pub mod disk_cache;
+pub mod failures;
 pub mod generate;
 pub mod grid;
 
 pub use disk_cache::ThumbnailDiskCache;
+pub use failures::ThumbFailures;
 pub use generate::{DEFAULT_MAX_SIDE, Thumbnail, generate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub enum ThumbnailError {
     Unsupported { path: PathBuf },
     #[error("{path} is too large to decode")]
     TooLarge { path: PathBuf },
+    #[error("invalid pixel buffer for {path}")]
+    InvalidBuffer { path: PathBuf },
     #[error("cannot decode {path}: {source}")]
     Decode {
         path: PathBuf,
