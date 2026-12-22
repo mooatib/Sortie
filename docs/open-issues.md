@@ -39,7 +39,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 - **Embedded XMP is untouched.** Only sidecars are written, so tags are not visible to tools that read metadata inside the image. Embedded XMP/IPTC is deferred (see CLAUDE.md open decisions).
 - **The sidecar format was not checked against Lightroom, digiKam or darktable**, and sidecars were not written or undone by hand in a window.
-- **Sidecar backups are never cleaned up.** Files in `sidecar-backups` next to the database stay after undo of later runs and after the journal is pruned. Fix: remove a backup once its run can no longer be undone.
 - **Two items whose sidecar names clash with a planned media file name** (a media file called `x.xmp`) are not detected at plan time; execution refuses to overwrite and reports a failure.
 - **Merging never clears.** A removed tag, a rating set back to zero or a label set back to none does not clear the value already in an existing sidecar, and the reject marker (rating -1) is not written or removed.
 - **Sidecar problems are listed under skipped** while the media file's own operation still runs.

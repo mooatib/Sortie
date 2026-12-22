@@ -24,8 +24,8 @@ pub use filter::Filter;
 pub use journal::{
     CancelFlag, CopyError, InstanceLock, Journal, JournalError, JournalKind, JournalOp, MoveError,
     MoveOutcome, OpState, OsTrash, Progress, RecoverError, RecoverReport, RunError, RunReport,
-    RunState, Trash, TrashError, UndoError, UndoReport, execute, move_file, recover_interrupted,
-    undo_run,
+    RunState, SweepReport, Trash, TrashError, UndoError, UndoReport, execute, move_file,
+    recover_interrupted, sweep_backups, undo_run,
 };
 pub use metadata::{Metadata, read_metadata};
 pub use plan::{

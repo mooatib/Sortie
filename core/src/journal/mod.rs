@@ -1,3 +1,4 @@
+mod backups;
 mod copy;
 mod instance_lock;
 mod model;
@@ -19,6 +20,7 @@ use crate::db::path_codec::{decode_path, encode_path};
 use crate::hash::QuickHash;
 use crate::plan::OperationPlan;
 
+pub use backups::{SweepReport, sweep_backups};
 pub use copy::{CopyError, CopyOutcome, copy_file, copy_file_with, hash_file};
 pub use instance_lock::InstanceLock;
 pub use model::{JournalKind, JournalOp, OpState, RunState};

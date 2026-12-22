@@ -1408,6 +1408,97 @@ fn a_source_sidecar_that_changed_since_planning_is_refused() {
     assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
 }
 
+fn files_in(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn sweep_keeps_the_backup_of_a_run_that_can_still_be_undone() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<old/>").expect("old sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let report = setup.run(&plan);
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept.removed, 0);
+    assert_eq!(files_in(&setup.backups()), 1);
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert!(undo.problems.is_empty());
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("restored"), b"<old/>");
+}
+
+#[test]
+fn sweep_trashes_a_backup_no_operation_needs() {
+    let setup = Setup::new();
+    fs::create_dir_all(setup.backups()).expect("backups");
+    let orphan = setup.backups().join("7-a.xmp");
+    fs::write(&orphan, b"<old/>").expect("orphan");
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept.removed, 1);
+    assert!(swept.problems.is_empty());
+    assert!(!orphan.exists());
+    assert_eq!(files_in(&setup.dir.path().join("bin")), 1);
+}
+
+#[test]
+fn sweep_trashes_the_backup_of_a_failed_sidecar_but_keeps_the_sidecar() {
+    let setup = Setup::new();
+    let media = setup.out("a.jpg");
+    fs::write(&media, b"alpha").expect("media");
+    fs::write(setup.out("a.xmp"), b"<old/>").expect("old sidecar");
+    let plan = plan_with_sidecars(
+        Vec::new(),
+        vec![merge_sidecar(&media, b"<old/>", b"<merged/>")],
+    );
+    let journal = Journal::new(&setup.conn);
+    let run_id = journal.begin_run(&plan).expect("begin");
+    let op = sidecar_ops(&setup, run_id).remove(0);
+    fs::create_dir_all(setup.backups()).expect("backups");
+    let backup = setup.backups().join("1-a.xmp");
+    fs::write(&backup, b"<old/>").expect("backup");
+    journal.set_source(op.id, &backup).expect("source");
+    journal.mark_failed(op.id, "boom").expect("failed");
+    journal
+        .finish_run(run_id, RunState::Finished)
+        .expect("finish");
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept.removed, 1);
+    assert!(!backup.exists());
+    assert_eq!(fs::read(setup.out("a.xmp")).expect("sidecar"), b"<old/>");
+    assert!(media.exists());
+}
+
+#[test]
+fn sweep_does_nothing_while_a_run_is_in_progress() {
+    let setup = Setup::new();
+    let plan = plan_of(Vec::new(), Vec::new());
+    Journal::new(&setup.conn).begin_run(&plan).expect("begin");
+    fs::create_dir_all(setup.backups()).expect("backups");
+    let pending = setup.backups().join("1-a.xmp");
+    fs::write(&pending, b"<old/>").expect("pending");
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept.removed, 0);
+    assert!(pending.exists());
+}
+
+#[test]
+fn sweep_ignores_a_missing_folder_and_subfolders() {
+    let setup = Setup::new();
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept, SweepReport::default());
+    let nested = setup.backups().join("keep");
+    fs::create_dir_all(&nested).expect("nested");
+    let swept = sweep_backups(&setup.conn, &setup.backups(), &setup.trash).expect("sweep");
+    assert_eq!(swept.removed, 0);
+    assert!(nested.exists());
+}
+
 fn move_with_old_sidecar(setup: &Setup) -> (PathBuf, PathBuf, OperationPlan) {
     let a = setup.source("a.jpg", b"alpha");
     let old = setup.source("a.xmp", b"<old/>");

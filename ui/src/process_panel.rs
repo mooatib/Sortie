@@ -11,7 +11,7 @@ use sortie_core::db;
 use sortie_core::{
     CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OutputSettings,
     PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Strategy, Trash,
-    UndoReport, build_plan, execute, read_metadata, undo_run,
+    UndoReport, build_plan, execute, read_metadata, sweep_backups, undo_run,
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
@@ -91,15 +91,19 @@ fn run_copy(
             ],
         )
     })?;
-    execute(plan, &conn, trash, &backups, cancel, &mut |progress| {
+    let report = execute(plan, &conn, trash, &backups, cancel, &mut |progress| {
         let _ = sender.send(RunMessage::Progress(progress));
     })
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    let _ = sweep_backups(&conn, &backups, trash);
+    Ok(report)
 }
 
 fn undo_last(db_path: &Path, run_id: i64, trash: &dyn Trash) -> Result<UndoReport, String> {
     let conn = db::open(db_path).map_err(|err| err.to_string())?;
-    undo_run(run_id, &conn, trash).map_err(|err| err.to_string())
+    let report = undo_run(run_id, &conn, trash).map_err(|err| err.to_string())?;
+    let _ = sweep_backups(&conn, &backups_dir(db_path), trash);
+    Ok(report)
 }
 
 fn find_undoable_run(db_path: &Path) -> Option<i64> {
