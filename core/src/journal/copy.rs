@@ -106,9 +106,22 @@ fn stream_and_verify(
 #[cfg(unix)]
 fn sync_parent_folder(destination: &Path) -> io::Result<()> {
     match destination.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => File::open(parent)?.sync_all(),
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            match File::open(parent).and_then(|folder| folder.sync_all()) {
+                Err(err) if is_sync_unsupported(&err) => Ok(()),
+                other => other,
+            }
+        }
         _ => Ok(()),
     }
+}
+
+#[cfg(unix)]
+fn is_sync_unsupported(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
 }
 
 #[cfg(not(unix))]
