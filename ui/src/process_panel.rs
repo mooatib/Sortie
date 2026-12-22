@@ -109,6 +109,8 @@ fn find_undoable_run(db_path: &Path) -> Option<i64> {
 
 pub struct CloseRequested;
 
+pub struct SourcesChanged;
+
 pub struct ProcessPanel {
     root: PathBuf,
     items: Vec<PlanItem>,
@@ -126,10 +128,13 @@ pub struct ProcessPanel {
     undo_target: Option<i64>,
     plan_consumed: bool,
     sources_moved: bool,
+    items_epoch: u64,
     focus: FocusHandle,
 }
 
 impl EventEmitter<CloseRequested> for ProcessPanel {}
+
+impl EventEmitter<SourcesChanged> for ProcessPanel {}
 
 impl Focusable for ProcessPanel {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -162,6 +167,7 @@ impl ProcessPanel {
             undo_target: None,
             plan_consumed: false,
             sources_moved: false,
+            items_epoch: 0,
             focus: cx.focus_handle(),
         };
         panel.load_dates(cx);
@@ -169,8 +175,27 @@ impl ProcessPanel {
         panel
     }
 
+    pub fn set_items(
+        &mut self,
+        items: Vec<PlanItem>,
+        rejects: Vec<PlanItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.items = items;
+        self.rejects = rejects;
+        self.items_epoch += 1;
+        self.dates_ready = false;
+        self.generation += 1;
+        self.plan = None;
+        self.plan_consumed = false;
+        self.sources_moved = false;
+        self.load_dates(cx);
+        cx.notify();
+    }
+
     fn load_dates(&self, cx: &mut Context<Self>) {
         let mut items = self.items.clone();
+        let epoch = self.items_epoch;
         cx.spawn(async move |this, cx| {
             let items = cx
                 .background_spawn(async move {
@@ -187,6 +212,9 @@ impl ProcessPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if epoch != this.items_epoch {
+                    return;
+                }
                 this.items = items;
                 this.dates_ready = true;
                 this.replan(cx);
@@ -232,7 +260,7 @@ impl ProcessPanel {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
     }
 
@@ -332,6 +360,7 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                self.notice = None;
                 let strategy = match &self.run {
                     RunStatus::Running { strategy, .. } => *strategy,
                     _ => self.settings.strategy,
@@ -346,6 +375,9 @@ impl ProcessPanel {
                     did_work && matches!(&self.plan, Some(Ok(plan)) if plan.move_count() > 0);
                 if run_generation == self.generation && moved {
                     self.sources_moved = true;
+                }
+                if moved {
+                    cx.emit(SourcesChanged);
                 }
                 if run_generation == self.generation {
                     self.plan_consumed = true;
@@ -378,10 +410,15 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                let restored = result.is_ok();
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
                 };
+                if restored {
+                    cx.emit(SourcesChanged);
+                }
                 this.run = RunStatus::Idle;
                 this.sources_moved = false;
                 this.refresh_undo_target(cx);
@@ -470,7 +507,11 @@ impl ProcessPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_run(cx);
+        if self.busy() {
+            self.notice = Some(Text::CloseWhileBusy.get(Language::current(cx)).to_string());
+            cx.notify();
+            return;
+        }
         cx.emit(CloseRequested);
     }
 
@@ -497,6 +538,7 @@ impl ProcessPanel {
         let running = matches!(self.run, RunStatus::Running { .. });
         let mut buttons = div().flex().flex_row().gap_2().items_center().child(
             button(palette, "process-run", Text::RunButton.get(language))
+                .debug_selector(|| "process-run".into())
                 .when(!can_run, |b| b.opacity(0.4))
                 .when(can_run, |b| b.bg(palette.primary_bg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
@@ -504,12 +546,14 @@ impl ProcessPanel {
         if running {
             buttons = buttons.child(
                 button(palette, "process-cancel", Text::CancelButton.get(language))
+                    .debug_selector(|| "process-cancel".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
             );
         }
         if let Some(run_id) = self.undo_target {
             buttons = buttons.child(
                 button(palette, "process-undo", Text::UndoLastRun.get(language))
+                    .debug_selector(|| "process-undo".into())
                     .when(busy, |b| b.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.start_undo(cx);

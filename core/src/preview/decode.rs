@@ -109,6 +109,13 @@ mod tests {
     use super::*;
     use image::{GrayImage, ImageEncoder, Luma, Rgba, RgbaImage};
 
+    const EXIF_PREFIX: &[u8; 6] = b"Exif\0\0";
+    const TIFF_LITTLE_ENDIAN: &[u8; 4] = b"II*\0";
+    const JPEG_APP1: [u8; 2] = [0xFF, 0xE1];
+    const TAG_ORIENTATION: u16 = 0x0112;
+    const TYPE_SHORT: u16 = 3;
+    const FIRST_IFD_AT: u32 = 8;
+
     fn write_png(dir: &Path, name: &str, width: u32, height: u32) -> std::path::PathBuf {
         let path = dir.join(name);
         RgbaImage::from_pixel(width, height, Rgba([200, 30, 30, 255]))
@@ -128,22 +135,22 @@ mod tests {
             )
             .expect("encode jpeg fixture");
 
-        let mut tiff = b"II*\0".to_vec();
-        tiff.extend_from_slice(&8u32.to_le_bytes());
+        let mut tiff = TIFF_LITTLE_ENDIAN.to_vec();
+        tiff.extend_from_slice(&FIRST_IFD_AT.to_le_bytes());
         tiff.extend_from_slice(&1u16.to_le_bytes());
-        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
-        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&TAG_ORIENTATION.to_le_bytes());
+        tiff.extend_from_slice(&TYPE_SHORT.to_le_bytes());
         tiff.extend_from_slice(&1u32.to_le_bytes());
         tiff.extend_from_slice(&orientation.to_le_bytes());
         tiff.extend_from_slice(&[0, 0]);
         tiff.extend_from_slice(&0u32.to_le_bytes());
 
-        let mut payload = b"Exif\0\0".to_vec();
+        let mut payload = EXIF_PREFIX.to_vec();
         payload.extend_from_slice(&tiff);
         let segment_len = (payload.len() + 2) as u16;
 
         let mut out = plain[..2].to_vec();
-        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&JPEG_APP1);
         out.extend_from_slice(&segment_len.to_be_bytes());
         out.extend_from_slice(&payload);
         out.extend_from_slice(&plain[2..]);

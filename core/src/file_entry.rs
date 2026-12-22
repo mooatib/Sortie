@@ -71,6 +71,20 @@ impl FileEntry {
         mtime_ns_of(self.modified)
     }
 
+    pub fn extension_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let (a, b) = (self.extension_raw(), other.extension_raw());
+        a.bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()))
+    }
+
+    fn extension_raw(&self) -> Cow<'_, str> {
+        match self.path.extension() {
+            Some(ext) => ext.to_string_lossy(),
+            None => Cow::Borrowed(""),
+        }
+    }
+
     pub fn extension_lossy(&self) -> String {
         match self.path.extension() {
             Some(ext) => ext.to_string_lossy().to_ascii_lowercase(),
