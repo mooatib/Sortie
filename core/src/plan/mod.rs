@@ -129,6 +129,8 @@ pub enum SkipReason {
     SidecarUnreadable(String),
     #[error("the sidecar is shared with another file of the same name")]
     SidecarShared,
+    #[error("the existing sidecar was not moved along: {0}")]
+    SidecarNotMoved(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,9 +160,17 @@ pub struct PlannedSidecar {
     pub base: SidecarBase,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSidecarMove {
+    pub media: PathBuf,
+    pub source: PathBuf,
+    pub destination: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OperationPlan {
     pub operations: Vec<PlannedOp>,
+    pub sidecar_moves: Vec<PlannedSidecarMove>,
     pub sidecars: Vec<PlannedSidecar>,
     pub skipped: Vec<Skipped>,
     pub dirs_to_create: Vec<PathBuf>,
@@ -191,6 +201,10 @@ impl OperationPlan {
             .iter()
             .filter(|sidecar| matches!(sidecar.base, SidecarBase::Merge { .. }))
             .count()
+    }
+
+    pub fn sidecar_move_count(&self) -> usize {
+        self.sidecar_moves.len()
     }
 
     fn count(&self, kind: OpKind) -> usize {
@@ -226,20 +240,31 @@ pub fn build_plan(
             tags: &item.tags,
         });
         let media = plan_into(&mut plan, &mut claims, item, base.join(rel), kind);
-        if let (true, Some(media)) = (settings.write_sidecars, media) {
-            sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media);
+        if let Some(media) = media {
+            let mode = sidecar::SidecarMode {
+                write: settings.write_sidecars,
+                moves: kind == OpKind::Move,
+            };
+            sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media, mode);
         }
     }
     if settings.move_rejected {
         let rejected_dir = root.join(REJECTED_DIR);
         for item in rejects {
-            let _ = plan_into(
+            let media = plan_into(
                 &mut plan,
                 &mut claims,
                 item,
                 rejected_dir.clone(),
                 OpKind::Move,
             );
+            if let Some(media) = media {
+                let mode = sidecar::SidecarMode {
+                    write: false,
+                    moves: true,
+                };
+                sidecar::plan_sidecar(&mut plan, &mut sidecar_claims, item, media, mode);
+            }
         }
     }
     Ok(plan)
