@@ -967,6 +967,7 @@ fn problem_section(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(|| id.to_string())
         .max_h(px(160.))
         .overflow_y_scroll()
         .border_t_1()

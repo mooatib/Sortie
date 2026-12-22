@@ -66,3 +66,35 @@ fn copy_run_then_undo(cx: &mut TestAppContext) {
     );
     assert_eq!(jpgs_under(&fx.photos), 2, "originals must stay in place");
 }
+
+#[gpui::test]
+fn broken_sidecar_is_listed_apart_from_skipped_files(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    fs::write(fx.photos.join("a.xmp"), b"<broken").expect("write broken sidecar");
+    fs::create_dir_all(&fx.out).expect("out dir");
+    let (_view, vcx) = open_window(cx, &fx);
+
+    vcx.simulate_keystrokes("3");
+    vcx.simulate_keystrokes("p");
+    settle(vcx);
+
+    vcx.simulate_keystrokes("secondary-e");
+    settle(vcx);
+    let choose = vcx
+        .debug_bounds("process-choose-target")
+        .expect("choose-target button is laid out");
+    vcx.simulate_click(choose.center(), Modifiers::none());
+    settle(vcx);
+    let out = fx.out.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![out]));
+    settle(vcx);
+
+    assert!(
+        vcx.debug_bounds("process-sidecar-problems").is_some(),
+        "the broken sidecar should get its own section"
+    );
+    assert!(
+        vcx.debug_bounds("process-skipped").is_none(),
+        "the media file is not skipped"
+    );
+}
