@@ -157,6 +157,14 @@ pub(super) fn plan_sidecar(
     if !write && !movable {
         return;
     }
+    if movable
+        && !claims
+            .0
+            .insert(format!("source:{}", collide::key(&source_sidecar)))
+    {
+        skip(plan, item, SkipReason::SidecarShared);
+        return;
+    }
     if !claims.0.insert(collide::key(&path)) {
         skip(plan, item, SkipReason::SidecarShared);
         return;

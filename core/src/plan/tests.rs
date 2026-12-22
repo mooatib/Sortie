@@ -1161,3 +1161,26 @@ fn two_files_sharing_a_base_name_move_only_one_sidecar() {
             .any(|s| s.reason == SkipReason::SidecarShared)
     );
 }
+
+#[test]
+fn one_sidecar_is_never_planned_to_move_to_two_destinations() {
+    let (_t, src, _dst) = setup(&["a.jpg", "a.cr2"]);
+    old_sidecar(&src);
+    let items = [
+        item(&src.join("a.jpg"), day(), &[]),
+        item(&src.join("a.cr2"), CivilDate::new(2023, 1, 2), &[]),
+    ];
+    let plan = build_plan(
+        &items,
+        &[],
+        &src,
+        &settings(Strategy::OrganizeInPlace, None, "{year}"),
+    )
+    .unwrap();
+    assert_eq!(plan.sidecar_move_count(), 1);
+    assert!(
+        plan.skipped
+            .iter()
+            .any(|s| s.reason == SkipReason::SidecarShared)
+    );
+}
