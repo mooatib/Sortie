@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::i18n::{Language, Text};
+use crate::job_counter::JobCounter;
 use crate::theme::Palette;
 use gpui::{
     ClickEvent, Context, Div, EventEmitter, Hsla, Modifiers, ObjectFit, RenderImage,
@@ -65,8 +66,8 @@ pub struct FileListView {
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
     thumbs: PreviewCache<Arc<RenderImage>>,
-    thumb_keys: HashSet<PathBuf>,
     thumbs_in_flight: HashSet<PathBuf>,
+    thumb_jobs: JobCounter,
     thumbs_failed: ThumbFailures,
     thumb_generation: u64,
     to_drop: Vec<Arc<RenderImage>>,
@@ -90,8 +91,8 @@ impl FileListView {
             thumb_dir,
             cache_pruned: false,
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
-            thumb_keys: HashSet::new(),
             thumbs_in_flight: HashSet::new(),
+            thumb_jobs: JobCounter::new(MAX_THUMBS_IN_FLIGHT),
             thumbs_failed: ThumbFailures::new(),
             thumb_generation: 0,
             to_drop: Vec::new(),
@@ -441,19 +442,15 @@ impl FileListView {
         self.thumb_generation += 1;
         self.thumbs_in_flight.clear();
         self.thumbs_failed.clear();
-        for path in std::mem::take(&mut self.thumb_keys) {
-            if let Some(image) = self.thumbs.get(&path) {
-                self.to_drop.push(image.clone());
-            }
-        }
-        self.thumbs = PreviewCache::new(THUMB_MEMORY_BUDGET);
+        let drained = self.thumbs.drain();
+        self.to_drop.extend(drained);
     }
 
     fn request_thumbnail(&mut self, entry: &FileEntry, cx: &mut Context<Self>) {
         if self.thumbs.contains(&entry.path)
             || self.thumbs_in_flight.contains(&entry.path)
             || self.thumbs_failed.is_blocked(&entry.path, Instant::now())
-            || self.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT
+            || !self.thumb_jobs.has_capacity()
         {
             return;
         }
@@ -462,6 +459,7 @@ impl FileListView {
             return;
         }
         self.thumbs_in_flight.insert(entry.path.clone());
+        self.thumb_jobs.start();
         let generation = self.thumb_generation;
         let entry = entry.clone();
         let disk = self.thumb_dir.clone().map(ThumbnailDiskCache::new);
@@ -484,13 +482,14 @@ impl FileListView {
         result: ThumbResult,
         cx: &mut Context<Self>,
     ) {
+        self.thumb_jobs.finish();
         if generation != self.thumb_generation {
+            cx.notify();
             return;
         }
         self.thumbs_in_flight.remove(&path);
         match result {
             Ok((image, bytes)) => {
-                self.thumb_keys.insert(path.clone());
                 let removed = self.thumbs.insert(path, image, bytes);
                 self.to_drop.extend(removed);
             }
