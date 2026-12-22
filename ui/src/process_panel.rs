@@ -483,6 +483,7 @@ impl ProcessPanel {
         let running = matches!(self.run, RunStatus::Running { .. });
         let mut buttons = div().flex().flex_row().gap_2().items_center().child(
             button(palette, "process-run", Text::RunButton.get(language))
+                .debug_selector(|| "process-run".into())
                 .when(!can_run, |b| b.opacity(0.4))
                 .when(can_run, |b| b.bg(palette.primary_bg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
@@ -490,12 +491,14 @@ impl ProcessPanel {
         if running {
             buttons = buttons.child(
                 button(palette, "process-cancel", Text::CancelButton.get(language))
+                    .debug_selector(|| "process-cancel".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
             );
         }
         if let Some(run_id) = self.undo_target {
             buttons = buttons.child(
                 button(palette, "process-undo", Text::UndoLastRun.get(language))
+                    .debug_selector(|| "process-undo".into())
                     .when(busy, |b| b.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.start_undo(cx);
