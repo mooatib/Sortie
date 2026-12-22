@@ -218,7 +218,7 @@ impl ProcessPanel {
         .detach();
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         matches!(self.run, RunStatus::Running { .. }) || matches!(self.undo, UndoStatus::Working)
     }
 
@@ -316,6 +316,7 @@ impl ProcessPanel {
         match outcome {
             None => {}
             Some(result) => {
+                self.notice = None;
                 let did_work =
                     matches!(&result, Ok(report) if report.done > 0 || report.sidecars > 0);
                 match result {
@@ -358,6 +359,7 @@ impl ProcessPanel {
                 .background_spawn(async move { undo_last(&db_path, run_id, &trash) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.notice = None;
                 this.undo = match result {
                     Ok(report) => UndoStatus::Done(report),
                     Err(message) => UndoStatus::Failed(message),
@@ -450,7 +452,11 @@ impl ProcessPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_run(cx);
+        if self.busy() {
+            self.notice = Some(Text::CloseWhileBusy.get(Language::current(cx)).to_string());
+            cx.notify();
+            return;
+        }
         cx.emit(CloseRequested);
     }
 
@@ -477,6 +483,7 @@ impl ProcessPanel {
         let running = matches!(self.run, RunStatus::Running { .. });
         let mut buttons = div().flex().flex_row().gap_2().items_center().child(
             button(palette, "process-run", Text::RunButton.get(language))
+                .debug_selector(|| "process-run".into())
                 .when(!can_run, |b| b.opacity(0.4))
                 .when(can_run, |b| b.bg(palette.primary_bg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
@@ -484,12 +491,14 @@ impl ProcessPanel {
         if running {
             buttons = buttons.child(
                 button(palette, "process-cancel", Text::CancelButton.get(language))
+                    .debug_selector(|| "process-cancel".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
             );
         }
         if let Some(run_id) = self.undo_target {
             buttons = buttons.child(
                 button(palette, "process-undo", Text::UndoLastRun.get(language))
+                    .debug_selector(|| "process-undo".into())
                     .when(busy, |b| b.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.start_undo(cx);

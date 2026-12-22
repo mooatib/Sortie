@@ -519,6 +519,44 @@ fn undo_of_a_move_reports_a_file_that_is_no_longer_there() {
     assert!(!a.exists());
 }
 
+#[test]
+fn undo_of_a_move_refuses_a_file_replaced_at_the_destination() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let report = setup.run(&plan_of(vec![move_op(&a, &setup.out("a.jpg"))], vec![]));
+    let journal = Journal::new(&setup.conn);
+    let ops = journal.ops_of(report.run_id).expect("ops");
+    assert_eq!(ops[0].size, Some(5));
+    assert_eq!(ops[0].hash, Some(*blake3::hash(b"alpha").as_bytes()));
+    fs::write(setup.out("a.jpg"), b"other").expect("replace");
+    let undo = undo_run(report.run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 0);
+    assert_eq!(undo.problems.len(), 1);
+    assert!(undo.problems[0].1.contains("replaced"));
+    assert!(!a.exists());
+    assert_eq!(fs::read(setup.out("a.jpg")).expect("kept"), b"other");
+    assert_eq!(
+        journal.run_state(report.run_id).expect("s"),
+        Some(RunState::PartlyUndone)
+    );
+}
+
+#[test]
+fn recovery_records_the_real_hash_of_a_recovered_move() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let run_id = interrupted_move(&setup, &a, &target);
+    fs::rename(&a, &target).expect("rename");
+    recover_interrupted(&setup.conn).expect("recover");
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].hash, Some(*blake3::hash(b"alpha").as_bytes()));
+    fs::write(&target, b"other").expect("replace");
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.problems.len(), 1);
+    assert!(!a.exists());
+}
+
 fn crossing(_: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::CrossesDevices.into())
 }
@@ -738,6 +776,138 @@ fn recovery_leaves_the_destination_when_the_source_is_gone() {
     assert_eq!(fs::read(&destination).expect("kept"), b"alpha");
     let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
     assert_eq!(ops[0].state, OpState::Failed);
+}
+
+fn created_run(setup: &Setup, source: &Path, destination: &Path) -> i64 {
+    let run_id = interrupted_run(setup, source, destination);
+    let journal = Journal::new(&setup.conn);
+    let ops = journal.ops_of(run_id).expect("ops");
+    journal.mark_created(ops[0].id).expect("created");
+    run_id
+}
+
+#[test]
+fn recovery_removes_a_partial_copy_the_journal_proved_it_created() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha beta gamma");
+    let destination = setup.out("a.jpg");
+    fs::write(&destination, b"alpha").expect("partial copy");
+    let run_id = created_run(&setup, &a, &destination);
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(
+        report,
+        RecoverReport {
+            completed: 0,
+            failed: 1
+        }
+    );
+    assert!(!destination.exists());
+    assert!(a.exists());
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
+}
+
+#[test]
+fn recovery_completes_a_created_copy_that_is_intact() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let destination = setup.out("a.jpg");
+    fs::write(&destination, b"alpha").expect("complete copy");
+    let run_id = created_run(&setup, &a, &destination);
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.completed, 1);
+    assert!(destination.exists());
+    let undo = undo_run(run_id, &setup.conn, &setup.trash).expect("undo");
+    assert_eq!(undo.undone, 1);
+}
+
+#[test]
+fn recovery_keeps_a_created_copy_it_cannot_verify_because_the_source_is_gone() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let destination = setup.out("a.jpg");
+    fs::write(&destination, b"alpha").expect("copy");
+    let run_id = created_run(&setup, &a, &destination);
+    fs::remove_file(&a).expect("remove source");
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.failed, 1);
+    assert_eq!(fs::read(&destination).expect("kept"), b"alpha");
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
+}
+
+#[test]
+fn recovery_marks_a_created_copy_with_no_destination_failed() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let run_id = created_run(&setup, &a, &setup.out("a.jpg"));
+    let report = recover_interrupted(&setup.conn).expect("recover");
+    assert_eq!(report.failed, 1);
+    let ops = Journal::new(&setup.conn).ops_of(run_id).expect("ops");
+    assert_eq!(ops[0].state, OpState::Failed);
+}
+
+#[test]
+fn copy_file_with_reports_creation_before_any_data_is_written() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let mut seen_len = None;
+    copy_file_with(&a, &target, &mut || {
+        seen_len = Some(fs::metadata(&target)?.len());
+        Ok(())
+    })
+    .expect("copy");
+    assert_eq!(seen_len, Some(0));
+    assert_eq!(fs::read(&target).expect("read"), b"alpha");
+}
+
+#[test]
+fn copy_file_with_removes_the_new_file_when_the_creation_hook_fails() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    let result = copy_file_with(&a, &target, &mut || {
+        Err(std::io::Error::other("journal down"))
+    });
+    assert!(matches!(result, Err(CopyError::Destination(_))));
+    assert!(!target.exists());
+}
+
+#[test]
+fn copy_file_with_does_not_call_the_hook_when_the_destination_exists() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let target = setup.out("a.jpg");
+    fs::write(&target, b"keep").expect("existing");
+    let mut called = false;
+    let result = copy_file_with(&a, &target, &mut || {
+        called = true;
+        Ok(())
+    });
+    assert!(matches!(result, Err(CopyError::DestinationExists)));
+    assert!(!called);
+    assert_eq!(fs::read(&target).expect("read"), b"keep");
+}
+
+#[test]
+fn a_finished_copy_run_leaves_no_op_in_the_created_state() {
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let plan = plan_of(vec![copy_op(&a, &setup.out("a.jpg"))], vec![]);
+    let report = execute(
+        &plan,
+        &setup.conn,
+        &setup.trash,
+        &setup.dir.path().join("backups"),
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .expect("run");
+    let ops = Journal::new(&setup.conn)
+        .ops_of(report.run_id)
+        .expect("ops");
+    assert!(ops.iter().all(|op| op.state == OpState::Done));
 }
 
 #[test]
@@ -1270,4 +1440,58 @@ fn undo_of_a_cross_device_move_restores_an_unmodified_file() {
     assert_eq!(undo.undone, 1);
     assert_eq!(fs::read(&a).expect("restored"), b"alpha");
     assert!(!moved.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_preserves_the_source_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o640)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let mode = fs::metadata(&target).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_of_a_read_only_source_keeps_its_time_and_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open")
+        .set_modified(past)
+        .expect("set mtime");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o400)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let meta = fs::metadata(&target).expect("meta");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o400);
+    assert_eq!(meta.modified().expect("mtime"), past);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_into_a_write_only_folder_still_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let folder = setup.dir.path().join("out");
+    fs::create_dir_all(&folder).expect("mkdir");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).expect("chmod");
+    let target = folder.join("a.jpg");
+    let can_read_folder = fs::File::open(&folder).is_ok();
+    let result = copy_file(&a, &target);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).expect("chmod back");
+    if can_read_folder {
+        return;
+    }
+    result.expect("copy");
+    assert!(target.exists());
 }

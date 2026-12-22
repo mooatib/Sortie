@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use super::copy::hash_file;
+use super::copy::fingerprint;
 use super::mv::move_file;
 use super::{Journal, JournalError, JournalKind, JournalOp, OpState, RunState, Trash};
 
@@ -96,8 +96,8 @@ fn undo_move(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
     if fs::symlink_metadata(original).is_ok() {
         return Err("the original location is occupied".to_string());
     }
-    if has_real_hash(op) && !matches_journal(&op.destination, op) {
-        return Err("modified since the move".to_string());
+    if !matches_journal(&op.destination, op) {
+        return Err("the file was replaced or modified since it was moved".to_string());
     }
     move_file(&op.destination, original, trash)
         .map(|_| ())
@@ -131,12 +131,8 @@ fn restore_backup(op: &JournalOp, trash: &dyn Trash) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-fn has_real_hash(op: &JournalOp) -> bool {
-    matches!(op.hash, Some(hash) if hash != [0; 32])
-}
-
 fn matches_journal(path: &Path, op: &JournalOp) -> bool {
-    match (hash_file(path), op.size, op.hash) {
+    match (fingerprint(path), op.size, op.hash) {
         (Ok((size, hash)), Some(expected_size), Some(expected_hash)) => {
             size == expected_size && hash == expected_hash
         }
