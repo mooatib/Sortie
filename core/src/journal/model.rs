@@ -42,6 +42,7 @@ text_enum!(RunState {
 text_enum!(OpState {
     Planned => "planned",
     Started => "started",
+    Created => "created",
     Done => "done",
     Failed => "failed",
     Skipped => "skipped",
@@ -54,6 +55,7 @@ text_enum!(JournalKind {
     Move => "move",
     Mkdir => "mkdir",
     Sidecar => "sidecar",
+    SidecarMove => "sidecar_move",
 });
 
 impl From<OpKind> for JournalKind {

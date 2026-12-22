@@ -131,6 +131,8 @@ pub enum SkipReason {
     SidecarShared,
     #[error("the sidecar name is taken by another planned file")]
     SidecarNameTaken,
+    #[error("the existing sidecar was not moved along: {0}")]
+    SidecarNotMoved(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,9 +162,17 @@ pub struct PlannedSidecar {
     pub base: SidecarBase,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSidecarMove {
+    pub media: PathBuf,
+    pub source: PathBuf,
+    pub destination: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OperationPlan {
     pub operations: Vec<PlannedOp>,
+    pub sidecar_moves: Vec<PlannedSidecarMove>,
     pub sidecars: Vec<PlannedSidecar>,
     pub skipped: Vec<Skipped>,
     pub dirs_to_create: Vec<PathBuf>,
@@ -195,6 +205,10 @@ impl OperationPlan {
             .count()
     }
 
+    pub fn sidecar_move_count(&self) -> usize {
+        self.sidecar_moves.len()
+    }
+
     fn count(&self, kind: OpKind) -> usize {
         self.operations.iter().filter(|op| op.kind == kind).count()
     }
@@ -222,32 +236,41 @@ pub fn build_plan(
     let mut plan = OperationPlan::default();
     let mut claims = collide::Claims::default();
     let mut sidecar_claims = sidecar::SidecarClaims::default();
-    let mut kept: Vec<(&PlanItem, PathBuf)> = Vec::new();
+    let mut deferred: Vec<(&PlanItem, PathBuf, sidecar::SidecarMode)> = Vec::new();
     for item in items {
         let rel = settings.pattern.render(&PatternInput {
             date: item.date,
             tags: &item.tags,
         });
         if let Some(media) = plan_into(&mut plan, &mut claims, item, base.join(rel), kind) {
-            kept.push((item, media));
+            let mode = sidecar::SidecarMode {
+                write: settings.write_sidecars,
+                moves: kind == OpKind::Move,
+            };
+            deferred.push((item, media, mode));
         }
     }
     if settings.move_rejected {
         let rejected_dir = root.join(REJECTED_DIR);
         for item in rejects {
-            let _ = plan_into(
+            let media = plan_into(
                 &mut plan,
                 &mut claims,
                 item,
                 rejected_dir.clone(),
                 OpKind::Move,
             );
+            if let Some(media) = media {
+                let mode = sidecar::SidecarMode {
+                    write: false,
+                    moves: true,
+                };
+                deferred.push((item, media, mode));
+            }
         }
     }
-    if settings.write_sidecars {
-        for (item, media) in kept {
-            sidecar::plan_sidecar(&mut plan, &claims, &mut sidecar_claims, item, media);
-        }
+    for (item, media, mode) in deferred {
+        sidecar::plan_sidecar(&mut plan, &claims, &mut sidecar_claims, item, media, mode);
     }
     Ok(plan)
 }
