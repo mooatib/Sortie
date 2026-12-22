@@ -11,6 +11,7 @@ use crate::{SortieWindow, bind_keys};
 
 mod decisions;
 mod grid;
+mod grid_header;
 mod overlays;
 mod process;
 mod selection;
