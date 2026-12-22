@@ -21,7 +21,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **Two Sortie instances can interfere.** `recover_interrupted` runs at every startup and assumes no other process is mid-run. A second instance could mark the first one's in-flight operations as failed and flip its run to cancelled. Fix: record an owner (pid or session id) on each run, or hold a lock while a run is live. Found in `core/src/journal/recover.rs`.
 - **Closing the panel mid-run.** Escape cancels the copy without a prompt and discards the result. A large file keeps copying in the background, and a reopened panel shows Idle, so Run or Undo can overlap the old job. Fix: confirm before closing, or keep the run attached to the window. Found in `ui/src/process_panel.rs`.
 - **`OsTrash` is untested against the real trash.** Tests use a fake. Fix: try Undo by hand on Windows, macOS and Linux, including external drives.
-- **Copies keep the source's modified time but not its permissions**, and the destination folder is not fsynced.
 
 ## From Move and Organize in place (Phase D step 9c, PR #20)
 

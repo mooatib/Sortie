@@ -1366,3 +1366,57 @@ fn a_source_sidecar_that_changed_since_planning_is_refused() {
     assert!(!setup.out("a.xmp").exists());
     assert_eq!(leftover_temp_files(&setup.dir.path().join("out")), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn copy_preserves_the_source_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o640)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let mode = fs::metadata(&target).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_of_a_read_only_source_keeps_its_time_and_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open")
+        .set_modified(past)
+        .expect("set mtime");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o400)).expect("chmod");
+    let target = setup.out("a.jpg");
+    copy_file(&a, &target).expect("copy");
+    let meta = fs::metadata(&target).expect("meta");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o400);
+    assert_eq!(meta.modified().expect("mtime"), past);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_into_a_write_only_folder_still_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let a = setup.source("a.jpg", b"alpha");
+    let folder = setup.dir.path().join("out");
+    fs::create_dir_all(&folder).expect("mkdir");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).expect("chmod");
+    let target = folder.join("a.jpg");
+    let can_read_folder = fs::File::open(&folder).is_ok();
+    let result = copy_file(&a, &target);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).expect("chmod back");
+    if can_read_folder {
+        return;
+    }
+    result.expect("copy");
+    assert!(target.exists());
+}

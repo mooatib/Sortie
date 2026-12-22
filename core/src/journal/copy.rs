@@ -110,5 +110,34 @@ fn stream_and_verify(
             .open(destination)
             .and_then(|file| file.set_modified(modified));
     }
+    let permissions = input.metadata().map_err(CopyError::Source)?.permissions();
+    fs::set_permissions(destination, permissions).map_err(CopyError::Destination)?;
+    sync_parent_folder(destination).map_err(CopyError::Destination)?;
     Ok(CopyOutcome { size, hash })
+}
+
+#[cfg(unix)]
+fn sync_parent_folder(destination: &Path) -> io::Result<()> {
+    match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            match File::open(parent).and_then(|folder| folder.sync_all()) {
+                Err(err) if is_sync_unsupported(&err) => Ok(()),
+                other => other,
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(unix)]
+fn is_sync_unsupported(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
+}
+
+#[cfg(not(unix))]
+fn sync_parent_folder(_destination: &Path) -> io::Result<()> {
+    Ok(())
 }
