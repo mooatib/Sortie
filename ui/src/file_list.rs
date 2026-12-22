@@ -56,8 +56,8 @@ pub struct FileListView {
     sort_generation: u64,
     scroll: UniformListScrollHandle,
     mode: ViewMode,
-    grid_scroll: UniformListScrollHandle,
-    columns: usize,
+    pub(crate) grid_scroll: UniformListScrollHandle,
+    pub(crate) columns: usize,
     grid_width: Option<f32>,
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
@@ -498,11 +498,18 @@ impl FileListView {
         cx.notify();
     }
 
-    fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
+    pub(crate) fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let columns = grid::columns(width - 2.0 * TILE_GAP, TILE_SIZE, TILE_GAP);
         if self.grid_width != Some(width) || self.columns != columns {
+            let columns_changed = self.columns != columns;
             self.grid_width = Some(width);
             self.columns = columns;
+            if columns_changed
+                && self.mode == ViewMode::Grid
+                && let Some(position) = self.selected_position()
+            {
+                self.scroll_to_position(position);
+            }
             cx.notify();
         }
     }
