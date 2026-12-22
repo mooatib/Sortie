@@ -6,11 +6,11 @@ use gpui::{
     prelude::*, px,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
+use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
 };
-use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 
 use crate::actions::{
     ClearLabel, CloseShortcutHelp, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel,
