@@ -71,6 +71,11 @@ impl<V> PreviewCache<V> {
         removed
     }
 
+    pub fn drain(&mut self) -> Vec<V> {
+        self.used = 0;
+        self.entries.drain().map(|(_, entry)| entry.value).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -120,6 +125,18 @@ mod tests {
         assert!(cache.contains(&path("a")));
         assert!(!cache.contains(&path("b")));
         assert_eq!(cache.used_bytes(), 30);
+    }
+
+    #[test]
+    fn drain_returns_every_value_and_empties_the_cache() {
+        let mut cache = PreviewCache::new(100);
+        cache.insert(path("a"), 1, 10);
+        cache.insert(path("b"), 2, 10);
+        let mut drained = cache.drain();
+        drained.sort();
+        assert_eq!(drained, vec![1, 2]);
+        assert!(cache.is_empty());
+        assert_eq!(cache.used_bytes(), 0);
     }
 
     #[test]
