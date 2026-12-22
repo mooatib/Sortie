@@ -22,7 +22,9 @@ pub enum RecoverError {
 pub fn recover_interrupted(conn: &Connection) -> Result<RecoverReport, RecoverError> {
     let journal = Journal::new(conn);
     let mut report = RecoverReport::default();
-    for op in journal.ops_in_state(OpState::Started)? {
+    let mut interrupted = journal.ops_in_state(OpState::Started)?;
+    interrupted.extend(journal.ops_in_state(OpState::Created)?);
+    for op in interrupted {
         let completed = match op.kind {
             JournalKind::Copy => recover_copy(&journal, &op)?,
             JournalKind::Move => recover_move(&journal, &op)?,
@@ -92,6 +94,14 @@ fn recover_copy(journal: &Journal<'_>, op: &JournalOp) -> Result<bool, JournalEr
         (Some((size, hash)), Some(source_fingerprint)) if (size, hash) == source_fingerprint => {
             journal.mark_done(op.id, size, &hash)?;
             Ok(true)
+        }
+        (_, Some(_)) if op.state == OpState::Created => {
+            let _ = fs::remove_file(&op.destination);
+            journal.mark_failed(
+                op.id,
+                "interrupted: the partial copy was removed because the journal proved it was created by this run",
+            )?;
+            Ok(false)
         }
         _ => {
             journal.mark_failed(

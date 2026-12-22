@@ -53,6 +53,14 @@ pub fn fingerprint(path: &Path) -> io::Result<(u64, QuickHash)> {
 }
 
 pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyError> {
+    copy_file_with(source, destination, &mut || Ok(()))
+}
+
+pub fn copy_file_with(
+    source: &Path,
+    destination: &Path,
+    on_created: &mut dyn FnMut() -> io::Result<()>,
+) -> Result<CopyOutcome, CopyError> {
     let mut input = File::open(source).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => CopyError::SourceVanished,
         _ => CopyError::Source(err),
@@ -65,6 +73,11 @@ pub fn copy_file(source: &Path, destination: &Path) -> Result<CopyOutcome, CopyE
             io::ErrorKind::AlreadyExists => CopyError::DestinationExists,
             _ => CopyError::Destination(err),
         })?;
+    if let Err(err) = on_created() {
+        drop(output);
+        let _ = fs::remove_file(destination);
+        return Err(CopyError::Destination(err));
+    }
     match stream_and_verify(&mut input, output, destination) {
         Ok(outcome) => Ok(outcome),
         Err(err) => {
@@ -107,5 +120,34 @@ fn stream_and_verify(
             .open(destination)
             .and_then(|file| file.set_modified(modified));
     }
+    let permissions = input.metadata().map_err(CopyError::Source)?.permissions();
+    fs::set_permissions(destination, permissions).map_err(CopyError::Destination)?;
+    sync_parent_folder(destination).map_err(CopyError::Destination)?;
     Ok(CopyOutcome { size, hash })
+}
+
+#[cfg(unix)]
+fn sync_parent_folder(destination: &Path) -> io::Result<()> {
+    match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            match File::open(parent).and_then(|folder| folder.sync_all()) {
+                Err(err) if is_sync_unsupported(&err) => Ok(()),
+                other => other,
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(unix)]
+fn is_sync_unsupported(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
+}
+
+#[cfg(not(unix))]
+fn sync_parent_folder(_destination: &Path) -> io::Result<()> {
+    Ok(())
 }

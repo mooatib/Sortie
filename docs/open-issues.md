@@ -4,8 +4,6 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 ## From the code review of the folder list (Step 1, PR #4)
 
-- **Superseded scans keep running.** Starting a new scan bumps the generation, but the old scan still walks its whole tree on a background thread and its result is thrown away. Fix: pass a cancel flag into `sortie-core`'s `scan` and check it in the walk loop. Needs a design decision on the flag's type and where it lives. Found in `ui/src/workspace.rs` (`start_scan`).
-- **Sorting runs on the UI thread.** `FileListView::sort_by` sorts every entry on the UI thread on each header click, which CLAUDE.md forbids for blocking work. The Type sort also allocates a `String` per comparison (`extension_lossy` in `file_entry.rs`, called from `sort.rs`). Fix: move the sort to the background executor, or compare extensions without allocating. The earlier decision to sort on the UI thread was recorded in a `file_list.rs` comment that has since been removed, so the decision itself needs revisiting first.
 
 ## From RAW preview (Phase B step 5, PR #11)
 
@@ -16,25 +14,13 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 
 - **Scroll is not re-anchored when the column count changes.** `record_grid_width` updates `columns` but the grid scroll is in whole rows, so after a resize the selected tile can leave the viewport until the next arrow key. Fix: scroll to the selected position after changing `columns`. Found in `ui/src/file_list.rs`.
 - **A failed thumbnail stays a placeholder until the next scan.** Every `ThumbnailError`, including a transient `Io` one (locked file, network blip), goes into `thumbs_failed`, which only `reset_thumbnails` clears. Retrying `Io` errors naively would loop on vanished files, so it needs a retry limit or backoff. Also keep the error value instead of `()` in `ThumbResult` (it is only logged to stderr today).
-- **The in-flight cap is not enforced across session switches.** `reset_thumbnails` clears `thumbs_in_flight` while old jobs still run, so up to 6 stale plus 6 new jobs can run at once. Fix: a separate running-jobs counter that is not cleared on reset. `thumb_keys` also keeps paths the LRU already evicted until the next reset.
-- **The grid header has no Type sort**, and its Size and Modified cells use arbitrary widths (a cut-off "Modified" label is likely). Fix: reuse the list-mode header cells or confirm the omission.
-- **In-memory thumbnails go stale after an external edit.** They are keyed by path and cleared only on a session change, so an edited file gets a fresh thumbnail only after a rescan. The disk cache is not affected (its key includes size and mtime).
-- **RAW files show a placeholder tile.** `thumbnail::generate` supports JPEG and PNG only. Use the embedded preview once step 5 (RAW preview) lands.
 - **Rating and tag badges are missing (LST-02).** Only the decision badge exists; add the others in Phase C step 7 when ratings and tags exist.
-- **Cold thumbnail generation of large JPEGs is slow** (about 2 minutes for 5,000 files of 12 MP, measured). The `image` crate decodes at full size. A DCT-scaled decode would need a new dependency, so it needs a justification first.
-
-## From the filters (Phase C step 8, PR #16)
-
-- **The left panel's filter section does not scroll.** The panel is a fixed 260 px wide, full-height column with no overflow handling. In a short window, many or long tag names can push "Clear filters", the counters and the error messages off screen with no way to reach them. Tag buttons are capped at 220 px wide, but the row can still grow tall. Fix: make the left panel scrollable, or cap the number of tag rows and move the rest into a dropdown. Found in `ui/src/left_panel.rs`.
 
 ## From the operation journal and Copy (Phase D step 9b, PR #19)
 
 - **Two Sortie instances can interfere.** `recover_interrupted` runs at every startup and assumes no other process is mid-run. A second instance could mark the first one's in-flight operations as failed and flip its run to cancelled. Fix: record an owner (pid or session id) on each run, or hold a lock while a run is live. Found in `core/src/journal/recover.rs`.
 - **Closing the panel mid-run.** Escape cancels the copy without a prompt and discards the result. A large file keeps copying in the background, and a reopened panel shows Idle, so Run or Undo can overlap the old job. Fix: confirm before closing, or keep the run attached to the window. Found in `ui/src/process_panel.rs`.
-- **A hard crash mid-copy can leave a partial file.** Recovery never trashes a file it cannot prove it created, so the partial destination stays and the op is marked failed. Fix: journal a "created" state after `create_new` succeeds, so recovery can safely remove only files it provably made.
 - **`OsTrash` is untested against the real trash.** Tests use a fake. Fix: try Undo by hand on Windows, macOS and Linux, including external drives.
-- **Run, Cancel and Undo were not seen working in a window**, and the Process panel has no UI tests (including the plan-generation guard).
-- **Copies keep the source's modified time but not its permissions**, and the destination folder is not fsynced.
 
 ## From Move and Organize in place (Phase D step 9c, PR #20)
 
@@ -51,17 +37,12 @@ Known problems and deliberate gaps that are not fixed yet. Remove an entry when 
 - **The Process header counts rejects from the session, not the plan.** Files already in `_rejected` or vanished are counted although the plan skips them. Fix: build the count from the `OperationPlan`. Found in `ui/src/process_panel.rs`.
 - **Reject moves were not run by hand in a window.**
 
-## From the comment removal (PR #18)
-
-- **Magic numbers lost their explanations.** Stripping comments left unexplained constants: `8 + 2 + 12 + 8` and the TIFF test bytes in `core/src/preview/raw.rs` and `decode.rs`, and the civil-date arithmetic in `format.rs` and `plan/date.rs`. Fix: named constants or helper functions, as CLAUDE.md asks.
-
 ## From XMP sidecars (Phase D step 9e)
 
 - **Existing sidecars next to moved sources are not moved along.** A Move or Organize run merges the source's `<name>.xmp` into the new sidecar at the destination but leaves the old one in the source folder. Files with no rating, label or tags get no new sidecar, so their existing sidecar is left behind too. Fix: plan a move of the old sidecar, with undo.
 - **Embedded XMP is untouched.** Only sidecars are written, so tags are not visible to tools that read metadata inside the image. Embedded XMP/IPTC is deferred (see CLAUDE.md open decisions).
 - **The sidecar format was not checked against Lightroom, digiKam or darktable**, and sidecars were not written or undone by hand in a window.
 - **Sidecar backups are never cleaned up.** Files in `sidecar-backups` next to the database stay after undo of later runs and after the journal is pruned. Fix: remove a backup once its run can no longer be undone.
-- **A crash while writing a sidecar can leave a hidden `.<name>.sortie-<id>.tmp` file** next to the target. Recovery marks the op failed and deliberately deletes nothing.
 - **Two items whose sidecar names clash with a planned media file name** (a media file called `x.xmp`) are not detected at plan time; execution refuses to overwrite and reports a failure.
 - **Merging never clears.** A removed tag, a rating set back to zero or a label set back to none does not clear the value already in an existing sidecar, and the reject marker (rating -1) is not written or removed.
 - **Sidecar problems are listed under skipped** while the media file's own operation still runs.

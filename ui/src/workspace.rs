@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, px,
 };
 use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
-use sortie_core::recover_interrupted;
+use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
     SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
@@ -41,6 +41,7 @@ pub struct SortieWindow {
     folder: Option<PathBuf>,
     include_subfolders: bool,
     scan_generation: u64,
+    scan_cancel: CancelFlag,
     scanning: bool,
     error_count: usize,
     skipped_symlinks: usize,
@@ -58,6 +59,7 @@ pub struct SortieWindow {
     shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
     _quit_hook: Subscription,
+    _instance_lock: Option<InstanceLock>,
     _selection_hook: Subscription,
     _tag_input_hook: Subscription,
     _tag_focus_hook: Subscription,
@@ -87,13 +89,30 @@ impl SortieWindow {
         });
 
         if let Some(path) = db_path.clone() {
-            cx.background_spawn(async move {
-                let recovered = db::open(&path)
-                    .map_err(|err| err.to_string())
-                    .and_then(|conn| recover_interrupted(&conn).map_err(|err| err.to_string()));
-                if let Err(message) = recovered {
-                    eprintln!("could not recover interrupted runs: {message}");
-                }
+            cx.spawn(async move |this, cx| {
+                let lock = cx
+                    .background_spawn(async move {
+                        match InstanceLock::try_acquire(&path) {
+                            Ok(Some(lock)) => {
+                                let recovered = db::open(&path)
+                                    .map_err(|err| err.to_string())
+                                    .and_then(|conn| {
+                                        recover_interrupted(&conn).map_err(|err| err.to_string())
+                                    });
+                                if let Err(message) = recovered {
+                                    eprintln!("could not recover interrupted runs: {message}");
+                                }
+                                Some(lock)
+                            }
+                            Ok(None) => None,
+                            Err(err) => {
+                                eprintln!("could not take the instance lock: {err}");
+                                None
+                            }
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, _cx| this._instance_lock = lock);
             })
             .detach();
         }
@@ -129,6 +148,7 @@ impl SortieWindow {
             folder: None,
             include_subfolders: false,
             scan_generation: 0,
+            scan_cancel: CancelFlag::new(),
             scanning: false,
             error_count: 0,
             skipped_symlinks: 0,
@@ -146,6 +166,7 @@ impl SortieWindow {
             shortcut_help_focus: cx.focus_handle(),
             focus,
             _quit_hook: quit_hook,
+            _instance_lock: None,
             _selection_hook: selection_hook,
             _tag_input_hook: tag_input_hook,
             _tag_focus_hook: tag_focus_hook,
@@ -366,6 +387,9 @@ impl SortieWindow {
 
     fn start_scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.process = None;
+        self.scan_cancel.cancel();
+        self.scan_cancel = CancelFlag::new();
+        let cancel = self.scan_cancel.clone();
         self.scan_generation += 1;
         let generation = self.scan_generation;
         let options = ScanOptions {
@@ -395,7 +419,15 @@ impl SortieWindow {
                     {
                         save_error = Some(message);
                     }
-                    let mut result = scan(&folder, options);
+                    let mut result = scan(&folder, options, &cancel);
+                    if result.cancelled {
+                        return ScanOutcome {
+                            session: Session::new(folder, Vec::new()),
+                            errors: 0,
+                            skipped_symlinks: 0,
+                            notice: None,
+                        };
+                    }
                     let entries = std::mem::take(&mut result.entries);
                     let (loaded, load_error) = states_for(db_path.as_deref(), &folder, &entries);
                     let mut session = Session::new(folder, pair_rows(entries, loaded.states))
@@ -433,7 +465,7 @@ impl SortieWindow {
     fn apply_scan(
         &mut self,
         generation: u64,
-        mut outcome: ScanOutcome,
+        outcome: ScanOutcome,
         used: (SortKey, SortOrder),
         cx: &mut Context<Self>,
     ) {
@@ -445,11 +477,12 @@ impl SortieWindow {
         self.skipped_symlinks = outcome.skipped_symlinks;
         self.notice = outcome.notice;
         let current = self.list.read(cx).sort_state();
-        if current != used {
-            outcome.session.sort(current.0, current.1);
-        }
-        self.list
-            .update(cx, |list, cx| list.set_session(outcome.session, cx));
+        self.list.update(cx, |list, cx| {
+            list.set_session(outcome.session, cx);
+            if current != used {
+                list.resort(cx);
+            }
+        });
         cx.notify();
     }
 
