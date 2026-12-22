@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use super::Trash;
-use super::copy::{CopyError, copy_file};
+use super::copy::{CopyError, copy_file, fingerprint};
 use crate::hash::QuickHash;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,10 +70,11 @@ pub(super) fn move_with(
     if fs::symlink_metadata(destination).is_ok() {
         return Err(MoveError::DestinationExists);
     }
+    let (size, hash) = fingerprint(source).map_err(MoveError::Source)?;
     match rename(source, destination) {
         Ok(()) => Ok(MoveOutcome {
-            size: meta.len(),
-            hash: [0; 32],
+            size,
+            hash,
             across_devices: false,
         }),
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::ScanError;
 use crate::file_entry::FileEntry;
+use crate::journal::CancelFlag;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScanOptions {
@@ -15,9 +16,10 @@ pub struct ScanResult {
     pub entries: Vec<FileEntry>,
     pub errors: Vec<ScanError>,
     pub skipped_symlinks: usize,
+    pub cancelled: bool,
 }
 
-pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
+pub fn scan(root: &Path, opts: ScanOptions, cancel: &CancelFlag) -> ScanResult {
     let mut result = ScanResult::default();
     let mut visited: HashSet<(u64, u64)> = HashSet::new();
     if let Ok(meta) = fs::metadata(root) {
@@ -26,6 +28,9 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
     let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
 
     while let Some(dir) = pending.pop() {
+        if cancel.is_cancelled() {
+            return cancelled_result();
+        }
         let listing = match fs::read_dir(&dir) {
             Ok(listing) => listing,
             Err(source) => {
@@ -34,6 +39,9 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
             }
         };
         for item in listing {
+            if cancel.is_cancelled() {
+                return cancelled_result();
+            }
             let item = match item {
                 Ok(item) => item,
                 Err(source) => {
@@ -65,6 +73,13 @@ pub fn scan(root: &Path, opts: ScanOptions) -> ScanResult {
         }
     }
     result
+}
+
+fn cancelled_result() -> ScanResult {
+    ScanResult {
+        cancelled: true,
+        ..ScanResult::default()
+    }
 }
 
 fn first_visit(visited: &mut HashSet<(u64, u64)>, meta: &fs::Metadata) -> bool {
@@ -120,6 +135,7 @@ mod tests {
             ScanOptions {
                 include_subfolders: false,
             },
+            &CancelFlag::new(),
         );
 
         assert_eq!(names(&result), vec!["a.jpg"]);
@@ -139,6 +155,7 @@ mod tests {
             ScanOptions {
                 include_subfolders: true,
             },
+            &CancelFlag::new(),
         );
 
         assert_eq!(names(&result), vec!["a.jpg", "b.raf", "c.mp4"]);
@@ -153,6 +170,7 @@ mod tests {
             ScanOptions {
                 include_subfolders: true,
             },
+            &CancelFlag::new(),
         );
         assert!(result.entries.is_empty());
         assert!(result.errors.is_empty());
@@ -161,7 +179,11 @@ mod tests {
     #[test]
     fn missing_root_is_reported_not_panicking() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let result = scan(&dir.path().join("nope"), ScanOptions::default());
+        let result = scan(
+            &dir.path().join("nope"),
+            ScanOptions::default(),
+            &CancelFlag::new(),
+        );
         assert!(result.entries.is_empty());
         assert_eq!(result.errors.len(), 1);
         assert!(matches!(result.errors[0], ScanError::ReadDir { .. }));
@@ -185,6 +207,7 @@ mod tests {
             ScanOptions {
                 include_subfolders: true,
             },
+            &CancelFlag::new(),
         );
 
         assert_eq!(names(&result), vec!["inside.jpg"]);
@@ -202,7 +225,7 @@ mod tests {
         let raw_name = OsStr::from_bytes(b"caf\xe9.jpg");
         write(&dir.path().join(raw_name), b"x");
 
-        let result = scan(dir.path(), ScanOptions::default());
+        let result = scan(dir.path(), ScanOptions::default(), &CancelFlag::new());
 
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].path.file_name(), Some(raw_name));
@@ -239,10 +262,43 @@ mod tests {
             ScanOptions {
                 include_subfolders: true,
             },
+            &CancelFlag::new(),
         );
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
 
         assert_eq!(names(&result), vec!["ok.jpg"]);
         assert_eq!(result.errors.len(), 1);
+    }
+
+    #[test]
+    fn cancelled_before_start_returns_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(&dir.path().join("a.jpg"), b"1");
+        write(&dir.path().join("sub/b.jpg"), b"2");
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+
+        let result = scan(
+            dir.path(),
+            ScanOptions {
+                include_subfolders: true,
+            },
+            &cancel,
+        );
+
+        assert!(result.cancelled);
+        assert!(result.entries.is_empty());
+        assert!(result.errors.is_empty());
+    }
+
+    #[test]
+    fn uncancelled_scan_is_not_marked_cancelled() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(&dir.path().join("a.jpg"), b"1");
+
+        let result = scan(dir.path(), ScanOptions::default(), &CancelFlag::new());
+
+        assert!(!result.cancelled);
+        assert_eq!(result.entries.len(), 1);
     }
 }

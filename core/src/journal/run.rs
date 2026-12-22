@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::Connection;
 
-use super::copy::copy_file;
+use super::copy::copy_file_with;
 use super::mv::move_file;
 use super::sidecar::{skip_sidecar, write_sidecar};
 use super::{Journal, JournalError, JournalKind, JournalOp, RunState, Trash};
@@ -174,9 +174,13 @@ pub(super) fn transfer_one(
         JournalKind::Move => move_file(source, &op.destination, trash)
             .map(|moved| (moved.size, moved.hash))
             .map_err(|err| err.to_string()),
-        _ => copy_file(source, &op.destination)
-            .map(|copied| (copied.size, copied.hash))
-            .map_err(|err| err.to_string()),
+        _ => copy_file_with(source, &op.destination, &mut || {
+            journal
+                .mark_created(op.id)
+                .map_err(|err| io::Error::other(err.to_string()))
+        })
+        .map(|copied| (copied.size, copied.hash))
+        .map_err(|err| err.to_string()),
     };
     match outcome {
         Ok((size, hash)) => {

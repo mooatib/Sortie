@@ -42,6 +42,7 @@ text_enum!(RunState {
 text_enum!(OpState {
     Planned => "planned",
     Started => "started",
+    Created => "created",
     Done => "done",
     Failed => "failed",
     Skipped => "skipped",
