@@ -319,9 +319,7 @@ impl Endian {
             None
         }
     }
-}
 
-impl Endian {
     fn u16(self, b: [u8; 2]) -> u16 {
         match self {
             Endian::Little => u16::from_le_bytes(b),
@@ -854,7 +852,7 @@ mod tests {
     fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
         let plain = jpeg(width, height);
         let mut tiff = TIFF_LITTLE_ENDIAN.to_vec();
-        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&FIRST_IFD_AT.to_le_bytes());
         tiff.extend_from_slice(&1u16.to_le_bytes());
         tiff.extend_from_slice(&TAG_ORIENTATION.to_le_bytes());
         tiff.extend_from_slice(&TYPE_SHORT.to_le_bytes());
