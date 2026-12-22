@@ -50,7 +50,11 @@ pub fn generate(path: &Path, max_side: u32) -> Result<Thumbnail, ThumbnailError>
     let orientation = decoder
         .orientation()
         .map_err(|source| map_image_error(path, source))?;
-    let scaled = if is_jpeg(path) && decoder.dimensions().0.max(decoder.dimensions().1) > max_side {
+    let (src_width, src_height) = decoder.dimensions();
+    let scaled = if is_jpeg(path)
+        && src_width.max(src_height) > max_side
+        && scaled_decode_fits(src_width, src_height)
+    {
         decode_jpeg_scaled(path, max_side)
     } else {
         None
@@ -79,6 +83,11 @@ fn is_jpeg(path: &Path) -> bool {
         return false;
     };
     matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg")
+}
+
+fn scaled_decode_fits(width: u32, height: u32) -> bool {
+    let coefficient_bytes = u64::from(width) * u64::from(height) * 6;
+    coefficient_bytes <= MAX_ALLOC
 }
 
 fn decode_jpeg_scaled(path: &Path, max_side: u32) -> Option<DynamicImage> {
@@ -213,6 +222,12 @@ mod tests {
         std::fs::write(&path, jpeg_with_orientation(2000, 1000, 1)).expect("write");
         let image = decode_jpeg_scaled(&path, 256).expect("scaled decode");
         assert_eq!((image.width(), image.height()), (500, 250));
+    }
+
+    #[test]
+    fn scaled_decode_is_skipped_when_coefficients_exceed_the_alloc_limit() {
+        assert!(scaled_decode_fits(4000, 3000));
+        assert!(!scaled_decode_fits(20_000, 20_000));
     }
 
     #[test]
