@@ -198,6 +198,22 @@ impl Session {
             .count()
     }
 
+    pub fn rate_many(&mut self, indices: &[usize], rating: Rating) -> usize {
+        indices.iter().filter(|&&ix| self.rate(ix, rating)).count()
+    }
+
+    fn rate(&mut self, index: usize, rating: Rating) -> bool {
+        self.edit(index, |row| {
+            let keeps = rating > Rating::default() && row.decision == Decision::Undecided;
+            let changed = keeps || row.rating != rating;
+            row.rating = rating;
+            if keeps {
+                row.decision = Decision::Keep;
+            }
+            changed
+        })
+    }
+
     pub fn set_label_many(&mut self, indices: &[usize], label: Label) -> usize {
         indices
             .iter()
@@ -584,6 +600,24 @@ mod tests {
         rows[0].tags.insert("loaded").expect("valid");
         let s = Session::new(PathBuf::from("/folder"), rows);
         assert_eq!(s.tag_suggestions("lo", 5), vec!["loaded"]);
+    }
+
+    #[test]
+    fn rating_keeps_undecided_files_and_leaves_other_decisions() {
+        let mut s = session();
+        assert_eq!(s.rate_many(&[0, 1, 2], stars(4)), 3);
+        assert_eq!(s.rows()[0].decision, Decision::Keep);
+        assert_eq!(s.rows()[1].decision, Decision::Keep);
+        assert_eq!(s.rows()[2].decision, Decision::Reject);
+        assert_eq!(s.rows()[2].rating, stars(4));
+        assert_eq!(s.rate_many(&[0, 1, 2], stars(4)), 0);
+    }
+
+    #[test]
+    fn clearing_a_rating_does_not_decide() {
+        let mut s = session();
+        assert_eq!(s.rate_many(&[1], Rating::default()), 0);
+        assert_eq!(s.rows()[1].decision, Decision::Undecided);
     }
 
     #[test]

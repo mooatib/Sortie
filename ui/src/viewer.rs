@@ -192,6 +192,10 @@ impl ViewerView {
         }
     }
 
+    pub fn zoom_percent(&self) -> Option<u32> {
+        self.zoom.map(|zoom| (zoom * 100.0).round() as u32)
+    }
+
     fn effective_zoom(&self, window: &Window) -> Option<f32> {
         if let Some(zoom) = self.zoom {
             return Some(zoom);

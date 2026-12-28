@@ -5,7 +5,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, point, prelude::*, px, relative, size,
+    actions, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::i18n::{Language, Text};
@@ -719,12 +719,12 @@ impl Render for TagInput {
         let palette = Palette::current(cx);
         let focused = self.focus_handle.is_focused(window);
         let dropdown = (focused && !self.suggestions.is_empty()).then(|| {
-            div()
+            let list = div()
                 .absolute()
-                .bottom_full()
+                .top_full()
                 .left_0()
                 .w_full()
-                .mb_1()
+                .mt_1()
                 .flex()
                 .flex_col()
                 .bg(palette.dropdown_bg)
@@ -749,7 +749,8 @@ impl Render for TagInput {
                             }),
                         )
                         .child(name.clone())
-                }))
+                }));
+            deferred(list)
         });
         div()
             .relative()

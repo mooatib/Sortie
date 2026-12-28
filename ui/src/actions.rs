@@ -9,6 +9,7 @@ actions!(
         SelectDown,
         SelectUp,
         ToggleGrid,
+        OpenPhoto,
         MarkKeep,
         MarkReject,
         MarkUndecided,

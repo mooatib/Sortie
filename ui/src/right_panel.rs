@@ -1,157 +1,167 @@
-use gpui::{ClickEvent, Context, Div, Entity, div, prelude::*, px};
-use sortie_core::format::{format_size, format_timestamp};
-use sortie_core::{Common, Decision, Label, Metadata, Rating, Row, SelectionSummary};
+use gpui::{ClickEvent, Context, Div, Entity, Stateful, div, prelude::*, px};
+use sortie_core::format::{format_capture_time, format_size, format_timestamp};
+use sortie_core::{Metadata, Row, SelectionSummary};
 
-use crate::file_list::label_dot;
-use crate::i18n::{Language, Text, fill, kind_name, label_name};
+use crate::i18n::{Language, Text, fill, kind_name};
 use crate::tag_input::TagInput;
 use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
+const PANEL_WIDTH: f32 = 260.0;
+
 pub fn render(
-    focused: Option<Row>,
-    summary: SelectionSummary,
+    row: &Row,
+    summary: &SelectionSummary,
     info: Option<&Metadata>,
+    details_open: bool,
     tag_input: &Entity<TagInput>,
     cx: &mut Context<SortieWindow>,
-) -> impl IntoElement {
+) -> Div {
     let lang = Language::current(cx);
     let palette = Palette::current(cx);
-    let panel = div()
-        .w(px(300.))
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .border_l_1()
-        .border_color(palette.divider)
-        .text_sm();
-
-    let Some(row) = focused.filter(|_| summary.count > 0) else {
-        return panel.child(
-            div()
-                .text_color(palette.text_muted)
-                .child(Text::NoFileSelected.get(lang)),
-        );
-    };
-
-    let mut details = div().flex_1().min_h_0().flex().flex_col().gap_2();
-    if summary.count > 1 {
-        details = details.child(div().text_base().child(fill(
+    let single = summary.count <= 1;
+    let title = if single {
+        row.entry.name_lossy().into_owned()
+    } else {
+        fill(
             Text::FilesSelected.get(lang),
             &[("count", &summary.count.to_string())],
-        )));
-    } else {
-        details = details.child(div().text_base().child(row.entry.name_lossy().into_owned()));
+        )
+    };
+    let head = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_2()
+        .p_3()
+        .child(div().text_base().child(title))
+        .child(tag_input.clone())
+        .child(tag_chips(summary, lang, cx));
+    div()
+        .w(px(PANEL_WIDTH))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .border_l_1()
+        .border_color(palette.divider)
+        .text_sm()
+        .child(head)
+        .when(single, |panel| {
+            panel.child(
+                div()
+                    .id("file-info")
+                    .debug_selector(|| "file-info".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .pb_3()
+                    .children(photo_lines(info).map(|line| div().child(line)))
+                    .child(
+                        div()
+                            .text_color(palette.text_muted)
+                            .child(size_line(row, info)),
+                    )
+                    .child(details_toggle(details_open, cx))
+                    .when(details_open, |list| {
+                        list.children(detail_rows(palette, row, info, lang))
+                    }),
+            )
+        })
+}
+
+fn photo_lines(info: Option<&Metadata>) -> impl Iterator<Item = String> {
+    let lines = info.map(|meta| {
+        let iso = meta.iso.map(|iso| format!("ISO {iso}"));
+        let settings: Vec<String> = [
+            meta.focal_length.clone(),
+            meta.exposure.clone(),
+            meta.f_number.clone(),
+            iso,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        [
+            meta.capture_time.as_deref().map(format_capture_time),
+            meta.camera.clone(),
+            meta.lens.clone(),
+            (!settings.is_empty()).then(|| settings.join(" · ")),
+        ]
+    });
+    lines.into_iter().flatten().flatten()
+}
+
+fn size_line(row: &Row, info: Option<&Metadata>) -> String {
+    let size = format_size(row.entry.size);
+    match info.and_then(|meta| meta.dimensions) {
+        Some((width, height)) => format!("{width} × {height} · {size}"),
+        None => size,
     }
-    details = details
-        .child(info_row(
-            palette,
-            Text::Decision.get(lang),
-            decision_text(summary.decision, lang),
+}
+
+fn details_toggle(open: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
+    let palette = Palette::current(cx);
+    let arrow = if open { "▼" } else { "▶" };
+    div()
+        .id("toggle-details")
+        .debug_selector(|| "toggle-details".into())
+        .cursor_pointer()
+        .text_color(palette.text_toggle)
+        .hover(|toggle| toggle.text_color(palette.text_hover))
+        .child(format!(
+            "{arrow} {}",
+            Text::FileDetails.get(Language::current(cx))
         ))
-        .child(element_row(
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.toggle_details(cx);
+        }))
+}
+
+fn detail_rows(palette: Palette, row: &Row, info: Option<&Metadata>, lang: Language) -> Vec<Div> {
+    let entry = &row.entry;
+    let mut rows = vec![
+        info_row(
             palette,
-            Text::Rating.get(lang),
-            rating_element(palette, summary.rating, lang),
-        ))
-        .child(element_row(
+            Text::Path.get(lang),
+            entry.path.display().to_string(),
+        ),
+        info_row(
             palette,
-            Text::Label.get(lang),
-            label_element(palette, summary.label, lang),
-        ))
-        .child(element_row(
+            Text::Type.get(lang),
+            kind_name(entry.kind, lang).to_string(),
+        ),
+        info_row(
             palette,
-            Text::Tags.get(lang),
-            tag_chips(&summary, lang, cx),
+            Text::Modified.get(lang),
+            format_timestamp(entry.modified),
+        ),
+        info_row(
+            palette,
+            Text::Created.get(lang),
+            format_timestamp(entry.created),
+        ),
+    ];
+    if let Some((latitude, longitude)) = info.and_then(|meta| meta.gps) {
+        rows.push(info_row(
+            palette,
+            Text::Gps.get(lang),
+            format!("{latitude:.5}, {longitude:.5}"),
         ));
-    if summary.count == 1 {
-        let entry = &row.entry;
-        details = details
-            .child(info_row(
-                palette,
-                Text::Path.get(lang),
-                entry.path.display().to_string(),
-            ))
-            .child(info_row(
-                palette,
-                Text::Type.get(lang),
-                kind_name(entry.kind, lang).to_string(),
-            ))
-            .child(info_row(
-                palette,
-                Text::Size.get(lang),
-                format_size(entry.size),
-            ))
-            .child(info_row(
-                palette,
-                Text::Modified.get(lang),
-                format_timestamp(entry.modified),
-            ))
-            .child(info_row(
-                palette,
-                Text::Created.get(lang),
-                format_timestamp(entry.created),
-            ))
-            .child(info_row(
-                palette,
-                Text::Dimensions.get(lang),
-                info.and_then(|m| m.dimensions)
-                    .map_or("—".to_string(), |(w, h)| format!("{w} × {h} px")),
-            ))
-            .children(photo_rows(palette, info, lang));
     }
-    panel.child(details).child(tag_input.clone())
+    rows
 }
 
-fn decision_text(decision: Common<Decision>, language: Language) -> String {
-    match decision {
-        Common::Same(Decision::Keep) => Text::DecisionKeep.get(language).to_string(),
-        Common::Same(Decision::Reject) => Text::DecisionReject.get(language).to_string(),
-        Common::Same(Decision::Undecided) | Common::Nothing => {
-            Text::DecisionUndecided.get(language).to_string()
-        }
-        Common::Mixed => Text::Mixed.get(language).to_string(),
-    }
-}
-
-fn rating_element(palette: Palette, rating: Common<Rating>, language: Language) -> Div {
-    match rating {
-        Common::Same(rating) if rating.stars() > 0 => {
-            let stars = usize::from(rating.stars());
-            let empty = usize::from(Rating::MAX) - stars;
-            div().text_color(palette.rating).child(format!(
-                "{}{}",
-                "★".repeat(stars),
-                "☆".repeat(empty)
-            ))
-        }
-        Common::Mixed => div()
-            .text_color(palette.text_muted)
-            .child(Text::Mixed.get(language)),
-        _ => div()
-            .text_color(palette.text_muted)
-            .child(Text::NoneLabel.get(language)),
-    }
-}
-
-fn label_element(palette: Palette, label: Common<Label>, language: Language) -> Div {
-    match label {
-        Common::Same(label) if label != Label::None => div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(label_dot(label, palette))
-            .child(label_name(label, language)),
-        Common::Mixed => div()
-            .text_color(palette.text_muted)
-            .child(Text::Mixed.get(language)),
-        _ => div()
-            .text_color(palette.text_muted)
-            .child(Text::NoneLabel.get(language)),
-    }
+fn info_row(palette: Palette, label: &'static str, value: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(div().text_color(palette.text_subtle).child(label))
+        .child(value)
 }
 
 fn tag_chips(
@@ -161,13 +171,6 @@ fn tag_chips(
 ) -> Div {
     let palette = Palette::current(cx);
     let chips = div().flex().flex_row().flex_wrap().gap_1();
-    if summary.common_tags.is_empty() && summary.partial_tags.is_empty() {
-        return chips.child(
-            div()
-                .text_color(palette.text_muted)
-                .child(Text::NoneLabel.get(language)),
-        );
-    }
     let common = summary.common_tags.iter().map(|name| (name, false));
     let partial = summary.partial_tags.iter().map(|name| (name, true));
     chips.children(common.chain(partial).map(|(name, some)| {
@@ -206,47 +209,4 @@ fn tag_chips(
                     })),
             )
     }))
-}
-
-fn photo_rows(palette: Palette, info: Option<&Metadata>, language: Language) -> Vec<Div> {
-    let Some(meta) = info else {
-        return Vec::new();
-    };
-    let mut rows = Vec::new();
-    let text_fields = [
-        (Text::Camera.get(language), &meta.camera),
-        (Text::Lens.get(language), &meta.lens),
-        (Text::Exposure.get(language), &meta.exposure),
-        (Text::Aperture.get(language), &meta.f_number),
-        (Text::FocalLength.get(language), &meta.focal_length),
-        (Text::Captured.get(language), &meta.capture_time),
-    ];
-    for (label, value) in text_fields {
-        if let Some(value) = value {
-            rows.push(info_row(palette, label, value.clone()));
-        }
-    }
-    if let Some(iso) = meta.iso {
-        rows.push(info_row(palette, Text::Iso.get(language), iso.to_string()));
-    }
-    if let Some((latitude, longitude)) = meta.gps {
-        rows.push(info_row(
-            palette,
-            Text::Gps.get(language),
-            format!("{latitude:.5}, {longitude:.5}"),
-        ));
-    }
-    rows
-}
-
-fn info_row(palette: Palette, label: &'static str, value: String) -> Div {
-    element_row(palette, label, div().child(value))
-}
-
-fn element_row(palette: Palette, label: &'static str, value: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(div().text_color(palette.text_subtle).child(label))
-        .child(value)
 }

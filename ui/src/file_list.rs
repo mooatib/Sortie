@@ -8,9 +8,8 @@ use crate::i18n::{Language, Text};
 use crate::job_counter::JobCounter;
 use crate::theme::Palette;
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, Hsla, Modifiers, ObjectFit, RenderImage,
-    ScrollStrategy, Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img,
-    prelude::*, px, uniform_list,
+    ClickEvent, Context, Div, EventEmitter, Hsla, ObjectFit, RenderImage, ScrollStrategy, Stateful,
+    StyledImage, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, uniform_list,
 };
 use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
@@ -32,7 +31,27 @@ const MODIFIED_WIDTH: f32 = 170.0;
 const SIZE_WIDTH: f32 = 90.0;
 const TYPE_WIDTH: f32 = 70.0;
 
-const TILE_SIZE: f32 = 112.0;
+const TILE_SIZES: [f32; 4] = [112.0, 160.0, 208.0, 256.0];
+
+const DEFAULT_TILE_STEP: usize = 1;
+
+const TILE_NAME_HEIGHT: f32 = 22.0;
+
+pub const FILMSTRIP_HEIGHT: f32 = 100.0;
+
+const FILM_TILE_WIDTH: f32 = 96.0;
+
+const FILM_TILE_HEIGHT: f32 = 78.0;
+
+const FILM_MARK_HEIGHT: f32 = 4.0;
+
+const TILE_BORDER: f32 = 2.0;
+
+const FILM_PICTURE_HEIGHT: f32 = FILM_TILE_HEIGHT - FILM_MARK_HEIGHT - 2.0 * TILE_BORDER;
+
+const REJECTED_OPACITY: f32 = 0.4;
+
+const NAME_MIN_WIDTH: f32 = 160.0;
 
 const TILE_GAP: f32 = 8.0;
 
@@ -42,8 +61,37 @@ const MAX_THUMBS_IN_FLIGHT: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    List,
+    Photo,
     Grid,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListColumns {
+    pub size: bool,
+    pub kind: bool,
+    pub modified: bool,
+}
+
+impl ListColumns {
+    pub(crate) fn for_width(width: Option<f32>) -> Self {
+        let Some(width) = width else {
+            return Self {
+                size: true,
+                kind: true,
+                modified: true,
+            };
+        };
+        let spare = width - NAME_MIN_WIDTH - DECISION_WIDTH - 2.0 * TILE_GAP;
+        let modified = spare >= MODIFIED_WIDTH;
+        let size = spare >= MODIFIED_WIDTH + SIZE_WIDTH;
+        let kind = spare >= MODIFIED_WIDTH + SIZE_WIDTH + TYPE_WIDTH;
+        Self {
+            size,
+            kind,
+            modified,
+        }
+    }
 }
 
 const DISK_CACHE_BUDGET: u64 = 500 * 1024 * 1024;
@@ -65,6 +113,8 @@ pub struct FileListView {
     pub(crate) grid_scroll: UniformListScrollHandle,
     pub(crate) columns: usize,
     grid_width: Option<f32>,
+    width: Option<f32>,
+    tile_step: usize,
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
     thumbs: PreviewCache<Arc<RenderImage>>,
@@ -87,10 +137,12 @@ impl FileListView {
             order: SortOrder::Ascending,
             sort_generation: 0,
             scroll: UniformListScrollHandle::new(),
-            mode: ViewMode::List,
+            mode: ViewMode::Photo,
             grid_scroll: UniformListScrollHandle::new(),
             columns: 4,
             grid_width: None,
+            width: None,
+            tile_step: DEFAULT_TILE_STEP,
             thumb_dir,
             cache_pruned: false,
             thumbs: PreviewCache::new(THUMB_MEMORY_BUDGET),
@@ -108,10 +160,15 @@ impl FileListView {
     }
 
     pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
-        self.mode = match self.mode {
-            ViewMode::List => ViewMode::Grid,
-            ViewMode::Grid => ViewMode::List,
+        let next = match self.mode {
+            ViewMode::Grid => ViewMode::Photo,
+            ViewMode::Photo | ViewMode::List => ViewMode::Grid,
         };
+        self.set_view_mode(next, cx);
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        self.mode = mode;
         if let Some(position) = self.selected_position() {
             self.scroll_to_position(position);
         }
@@ -124,6 +181,33 @@ impl FileListView {
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    pub fn position(&self) -> Option<usize> {
+        self.selected_position()
+    }
+
+    fn tile_size(&self) -> f32 {
+        TILE_SIZES
+            .get(self.tile_step)
+            .copied()
+            .unwrap_or(TILE_SIZES[DEFAULT_TILE_STEP])
+    }
+
+    pub fn enlarge_tiles(&mut self, cx: &mut Context<Self>) {
+        self.set_tile_step((self.tile_step + 1).min(TILE_SIZES.len() - 1), cx);
+    }
+
+    pub fn shrink_tiles(&mut self, cx: &mut Context<Self>) {
+        self.set_tile_step(self.tile_step.saturating_sub(1), cx);
+    }
+
+    fn set_tile_step(&mut self, step: usize, cx: &mut Context<Self>) {
+        self.tile_step = step;
+        if let Some(width) = self.grid_width {
+            self.record_grid_width(width, cx);
+        }
+        cx.notify();
     }
 
     pub fn visible_count(&self) -> usize {
@@ -240,10 +324,28 @@ impl FileListView {
     }
 
     pub fn mark_selected(&mut self, decision: Decision, cx: &mut Context<Self>) -> bool {
+        self.edit_and_advance(cx, |session, rows| {
+            session.set_decision_many(rows, decision)
+        })
+    }
+
+    pub fn rate_selected(&mut self, rating: Rating, cx: &mut Context<Self>) -> bool {
+        if rating == Rating::default() {
+            return self.edit_selection(cx, |session, rows| session.set_rating_many(rows, rating))
+                > 0;
+        }
+        self.edit_and_advance(cx, |session, rows| session.rate_many(rows, rating))
+    }
+
+    fn edit_and_advance(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Session, &[usize]) -> usize,
+    ) -> bool {
         let targets = self.selection.targets();
         let before = self.selected_path();
         let position = self.selected_position();
-        let changed = self.session.set_decision_many(&targets, decision) > 0;
+        let changed = edit(&mut self.session, &targets) > 0;
         self.refresh_visible(position);
         if let [row] = targets[..]
             && self.visible.contains(&row)
@@ -287,7 +389,9 @@ impl FileListView {
         cx.notify();
     }
 
-    fn click_position(&mut self, position: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+    fn click_position(&mut self, position: usize, event: &ClickEvent, cx: &mut Context<Self>) {
+        let modifiers = event.modifiers();
+        let click_count = event.click_count();
         let Some(&row) = self.visible.get(position) else {
             return;
         };
@@ -298,6 +402,9 @@ impl FileListView {
             self.selection.ctrl_click(row);
         } else {
             self.selection.click(row);
+        }
+        if click_count > 1 && !modifiers.modified() {
+            self.mode = ViewMode::Photo;
         }
         self.notify_selection(before, cx);
         cx.notify();
@@ -371,7 +478,7 @@ impl FileListView {
     fn vertical_target(&self, down: bool) -> Option<usize> {
         let position = self.selected_position()?;
         Some(match self.mode {
-            ViewMode::List => {
+            ViewMode::Photo | ViewMode::List => {
                 if down {
                     (position + 1).min(self.visible.len().saturating_sub(1))
                 } else {
@@ -432,6 +539,7 @@ impl FileListView {
 
     fn scroll_to_position(&self, position: usize) {
         match self.mode {
+            ViewMode::Photo => {}
             ViewMode::List => self
                 .scroll
                 .scroll_to_item(position, ScrollStrategy::Nearest),
@@ -525,7 +633,7 @@ impl FileListView {
     }
 
     pub(crate) fn record_grid_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let columns = grid::columns(width - 2.0 * TILE_GAP, TILE_SIZE, TILE_GAP);
+        let columns = grid::columns(width - 2.0 * TILE_GAP, self.tile_size(), TILE_GAP);
         if self.grid_width != Some(width) || self.columns != columns {
             let columns_changed = self.columns != columns;
             self.grid_width = Some(width);
@@ -536,6 +644,13 @@ impl FileListView {
             {
                 self.scroll_to_position(position);
             }
+            cx.notify();
+        }
+    }
+
+    fn record_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.width != Some(width) {
+            self.width = Some(width);
             cx.notify();
         }
     }
@@ -570,6 +685,7 @@ impl FileListView {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
         let rows = self.session.rows();
+        let columns = ListColumns::for_width(self.width);
         range
             .filter_map(|position| {
                 let row_ix = *self.visible.get(position)?;
@@ -588,25 +704,30 @@ impl FileListView {
                     .cursor_pointer()
                     .when(state.selected, |item| item.bg(palette.selection))
                     .when(state.cursor, |item| item.bg(palette.cursor))
-                    .hover(|item| item.bg(palette.row_hover))
+                    .when(!state.selected && !state.cursor, |item| {
+                        item.hover(|item| item.bg(palette.row_hover))
+                    })
                     .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                        this.click_position(position, event.modifiers(), cx);
+                        this.click_position(position, event, cx);
                     }))
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(NAME_MIN_WIDTH))
                             .truncate()
                             .child(row.entry.name_lossy().into_owned()),
                     )
-                    .child(div().w(px(SIZE_WIDTH)).child(format_size(row.entry.size)))
+                    .when(columns.size, |item| {
+                        item.child(cell(SIZE_WIDTH).child(format_size(row.entry.size)))
+                    })
+                    .when(columns.kind, |item| {
+                        item.child(
+                            cell(TYPE_WIDTH)
+                                .child(crate::i18n::kind_name(row.entry.kind, language)),
+                        )
+                    })
                     .child(
-                        div()
-                            .w(px(TYPE_WIDTH))
-                            .child(crate::i18n::kind_name(row.entry.kind, language)),
-                    )
-                    .child(
-                        div()
-                            .w(px(DECISION_WIDTH))
+                        cell(DECISION_WIDTH)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -621,11 +742,9 @@ impl FileListView {
                             .child(label_dot(badges.label, palette))
                             .child(badges.tags_text(palette)),
                     )
-                    .child(
-                        div()
-                            .w(px(MODIFIED_WIDTH))
-                            .child(format_timestamp(row.entry.modified)),
-                    );
+                    .when(columns.modified, |item| {
+                        item.child(cell(MODIFIED_WIDTH).child(format_timestamp(row.entry.modified)))
+                    });
                 Some(item)
             })
             .collect()
@@ -633,6 +752,7 @@ impl FileListView {
 
     fn grid_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let columns = self.columns;
+        let row_height = self.tile_size() + TILE_NAME_HEIGHT + TILE_GAP;
         range
             .map(|grid_row| {
                 let mut row = div()
@@ -641,7 +761,7 @@ impl FileListView {
                     .gap(px(TILE_GAP))
                     .px(px(TILE_GAP))
                     .pt(px(TILE_GAP))
-                    .h(px(TILE_SIZE + TILE_GAP));
+                    .h(px(row_height));
                 for position in grid::row_items(grid_row, columns, self.visible.len()) {
                     let Some(index) = self.visible.get(position).copied() else {
                         continue;
@@ -679,82 +799,148 @@ impl FileListView {
     ) -> Stateful<Div> {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
-        let body = match image {
-            Some(image) => img(image)
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_1()
-                .text_xs()
-                .text_color(palette.text_dim)
-                .overflow_hidden()
-                .child(if self.thumbs_failed.has_failed(&entry.path) {
-                    entry.extension_lossy().to_uppercase()
-                } else {
-                    String::new()
-                })
-                .into_any_element(),
-        };
-        div()
-            .id(position)
+        let size = self.tile_size();
+        let has_top = badges.label != Label::None || badges.rating.stars() > 0;
+        let picture = div()
             .relative()
-            .w(px(TILE_SIZE))
-            .h(px(TILE_SIZE))
-            .flex_none()
+            .w_full()
+            .h(px(size))
             .overflow_hidden()
             .bg(palette.well_bg)
             .border_2()
-            .border_color(match (state.cursor, state.selected) {
-                (true, _) => palette.tile_border_cursor,
-                (false, true) => palette.accent,
-                (false, false) => palette.tile_border,
+            .border_color(tile_border(state, palette))
+            .child(self.tile_body(entry, badges, image, palette))
+            .when(has_top, |tile| {
+                tile.child(
+                    badge(palette)
+                        .top_0()
+                        .left_0()
+                        .when(badges.label != Label::None, |b| {
+                            b.child(label_dot(badges.label, palette))
+                        })
+                        .child(badges.rating_text(palette)),
+                )
             })
+            .when(badges.tag_count > 0, |tile| {
+                tile.child(
+                    badge(palette)
+                        .bottom_0()
+                        .left_0()
+                        .child(badges.tags_text(palette)),
+                )
+            })
+            .when(badges.decision != Decision::Undecided, |tile| {
+                tile.child(
+                    badge(palette)
+                        .bottom_0()
+                        .right_0()
+                        .text_color(badges.decision_color(palette))
+                        .child(badges.decision_label(language)),
+                )
+            });
+        div()
+            .id(position)
+            .w(px(size))
+            .flex_none()
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                this.click_position(position, event.modifiers(), cx);
+                this.click_position(position, event, cx);
             }))
-            .child(body)
+            .child(picture)
             .child(
                 div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .px_1()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
+                    .h(px(TILE_NAME_HEIGHT))
                     .text_xs()
-                    .bg(palette.overlay_bg)
-                    .child(label_dot(badges.label, palette))
-                    .child(badges.rating_text(palette)),
+                    .text_color(palette.text_muted)
+                    .truncate()
+                    .child(entry.name_lossy().into_owned()),
             )
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .px_1()
-                    .text_xs()
-                    .bg(palette.overlay_bg)
-                    .child(badges.tags_text(palette)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .right_0()
-                    .px_1()
-                    .text_xs()
-                    .bg(palette.overlay_bg)
-                    .text_color(badges.decision_color(palette))
-                    .child(badges.decision_label(language)),
-            )
+    }
+
+    fn tile_body(
+        &self,
+        entry: &FileEntry,
+        badges: RowBadges,
+        image: Option<Arc<RenderImage>>,
+        palette: Palette,
+    ) -> Div {
+        let body = div()
+            .size_full()
+            .when(badges.decision == Decision::Reject, |body| {
+                body.opacity(REJECTED_OPACITY)
+            });
+        match image {
+            Some(image) => body.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+            None => body
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(palette.text_dim)
+                .when(self.thumbs_failed.has_failed(&entry.path), |body| {
+                    body.child(entry.extension_lossy().to_uppercase())
+                }),
+        }
+    }
+
+    fn filmstrip(&mut self, cx: &mut Context<Self>) -> Div {
+        let strip = div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .justify_center()
+            .items_center()
+            .gap(px(TILE_GAP));
+        let (Some(width), Some(cursor)) = (self.width, self.selected_position()) else {
+            return strip;
+        };
+        let fit = grid::columns(width - 2.0 * TILE_GAP, FILM_TILE_WIDTH, TILE_GAP);
+        let shown = grid::strip_range(cursor, fit, self.visible.len());
+        let tiles: Vec<Stateful<Div>> = shown
+            .filter_map(|position| self.film_tile(position, cx))
+            .collect();
+        strip.children(tiles)
+    }
+
+    fn film_tile(&mut self, position: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let index = *self.visible.get(position)?;
+        let row = self.session.rows().get(index)?;
+        let entry = row.entry.clone();
+        let badges = RowBadges::of(row);
+        let state = self.select_state(index);
+        self.request_thumbnail(&entry, cx);
+        let image = self.thumbs.get(&entry.path).cloned();
+        let palette = Palette::current(cx);
+        let mark = match badges.decision {
+            Decision::Undecided => palette.tile_border,
+            Decision::Keep | Decision::Reject => badges.decision_color(palette),
+        };
+        Some(
+            div()
+                .id(("film", position))
+                .debug_selector(|| format!("film-{position}"))
+                .w(px(FILM_TILE_WIDTH))
+                .h(px(FILM_TILE_HEIGHT))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .bg(palette.well_bg)
+                .border_2()
+                .border_color(tile_border(state, palette))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                    this.click_position(position, event, cx);
+                }))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(FILM_PICTURE_HEIGHT))
+                        .flex_none()
+                        .overflow_hidden()
+                        .child(self.tile_body(&entry, badges, image, palette)),
+                )
+                .child(div().w_full().h(px(FILM_MARK_HEIGHT)).bg(mark)),
+        )
     }
 
     fn header_cell(
@@ -770,22 +956,108 @@ impl FileListView {
             (true, SortOrder::Descending) => " ▼",
         };
         let palette = Palette::current(cx);
-        let cell = div()
+        let header = div()
             .id(label)
             .debug_selector(|| format!("header-{label}"))
             .flex()
             .items_center()
             .h_full()
             .cursor_pointer()
-            .hover(|cell| cell.text_color(palette.text_hover))
+            .hover(|header| header.text_color(palette.text_hover))
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.sort_by(key, cx);
             }))
             .child(format!("{label}{arrow}"));
         match width {
-            Some(w) => cell.w(px(w)),
-            None => cell.flex_1(),
+            Some(w) => header.w(px(w)).flex_none(),
+            None => header,
         }
+    }
+
+    fn list_header(&self, cx: &mut Context<Self>) -> Div {
+        let lang = Language::current(cx);
+        let columns = ListColumns::for_width(self.width);
+        header_row(Palette::current(cx))
+            .child(
+                self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx)
+                    .flex_1()
+                    .min_w(px(NAME_MIN_WIDTH)),
+            )
+            .when(columns.size, |row| {
+                row.child(self.header_cell(
+                    Text::Size.get(lang),
+                    SortKey::Size,
+                    Some(SIZE_WIDTH),
+                    cx,
+                ))
+            })
+            .when(columns.kind, |row| {
+                row.child(self.header_cell(
+                    Text::Type.get(lang),
+                    SortKey::Type,
+                    Some(TYPE_WIDTH),
+                    cx,
+                ))
+            })
+            .child(cell(DECISION_WIDTH).child(Text::Decision.get(lang)))
+            .when(columns.modified, |row| {
+                row.child(self.header_cell(
+                    Text::ModifiedUtc.get(lang),
+                    SortKey::Modified,
+                    Some(MODIFIED_WIDTH),
+                    cx,
+                ))
+            })
+    }
+
+    fn grid_header(&self, cx: &mut Context<Self>) -> Div {
+        let lang = Language::current(cx);
+        header_row(Palette::current(cx))
+            .gap_4()
+            .child(Text::SortBy.get(lang))
+            .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
+            .child(self.header_cell(Text::Size.get(lang), SortKey::Size, None, cx))
+            .child(self.header_cell(Text::Type.get(lang), SortKey::Type, None, cx))
+            .child(self.header_cell(Text::ModifiedUtc.get(lang), SortKey::Modified, None, cx))
+    }
+}
+
+fn header_row(palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px_2()
+        .items_center()
+        .text_sm()
+        .text_color(palette.text_muted)
+        .border_b_1()
+        .border_color(palette.divider)
+}
+
+fn cell(width: f32) -> Div {
+    div().w(px(width)).flex_none()
+}
+
+fn badge(palette: Palette) -> Div {
+    div()
+        .absolute()
+        .px_1()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .bg(palette.overlay_bg)
+}
+
+fn tile_border(state: SelectState, palette: Palette) -> Hsla {
+    match (state.cursor, state.selected) {
+        (true, _) => palette.tile_border_cursor,
+        (false, true) => palette.accent,
+        (false, false) => palette.tile_border,
     }
 }
 
@@ -871,98 +1143,46 @@ impl Render for FileListView {
         for image in self.to_drop.drain(..) {
             let _ = window.drop_image(image);
         }
-        let lang = Language::current(cx);
-        let palette = Palette::current(cx);
-
-        let toggle = div()
-            .id("toggle-view-mode")
-            .px_2()
-            .cursor_pointer()
-            .text_color(palette.text_toggle)
-            .hover(|b| b.text_color(palette.text_hover))
-            .on_click(cx.listener(|this, _event, _window, cx| this.toggle_view_mode(cx)))
-            .child(match self.mode {
-                ViewMode::List => Text::ViewGrid.get(lang),
-                ViewMode::Grid => Text::ViewList.get(lang),
-            });
-
-        let header = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px_2()
-            .items_center()
-            .text_sm()
-            .text_color(palette.text_muted)
-            .border_b_1()
-            .border_color(palette.divider);
-        let header = match self.mode {
-            ViewMode::List => header
-                .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
-                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(SIZE_WIDTH), cx))
-                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(TYPE_WIDTH), cx))
-                .child(div().w(px(DECISION_WIDTH)).child(Text::Decision.get(lang)))
-                .child(self.header_cell(
-                    Text::ModifiedUtc.get(lang),
-                    SortKey::Modified,
-                    Some(MODIFIED_WIDTH),
-                    cx,
-                )),
-            ViewMode::Grid => header
-                .child(self.header_cell(Text::Name.get(lang), SortKey::Name, None, cx))
-                .child(self.header_cell(Text::Size.get(lang), SortKey::Size, Some(SIZE_WIDTH), cx))
-                .child(self.header_cell(Text::Type.get(lang), SortKey::Type, Some(TYPE_WIDTH), cx))
-                .child(self.header_cell(
-                    Text::ModifiedUtc.get(lang),
-                    SortKey::Modified,
-                    Some(MODIFIED_WIDTH),
-                    cx,
-                )),
-        }
-        .child(toggle);
-
-        let body = match self.mode {
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _window, cx| {
+                let width: f32 = bounds.size.width.into();
+                entity.update(cx, |list, cx| match list.mode {
+                    ViewMode::Grid => list.record_grid_width(width, cx),
+                    ViewMode::Photo | ViewMode::List => list.record_width(width, cx),
+                });
+            },
+            |_bounds, _state, _window, _cx| {},
+        )
+        .absolute()
+        .size_full();
+        let body = div().relative().flex_1().min_h_0().child(measure);
+        let root = div().flex().flex_col().size_full();
+        match self.mode {
+            ViewMode::Photo => root.child(body.child(self.filmstrip(cx))),
             ViewMode::List => {
                 let rows = cx.processor(|this: &mut Self, range, _window, cx| this.rows(range, cx));
-                uniform_list("file-rows", self.visible.len(), rows)
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .into_any_element()
+                root.child(self.list_header(cx)).child(
+                    body.child(
+                        uniform_list("file-rows", self.visible.len(), rows)
+                            .track_scroll(&self.scroll)
+                            .size_full(),
+                    ),
+                )
             }
             ViewMode::Grid => {
-                let entity = cx.entity();
-                let measure = canvas(
-                    move |bounds, _window, cx| {
-                        let width: f32 = bounds.size.width.into();
-                        entity.update(cx, |list, cx| list.record_grid_width(width, cx));
-                    },
-                    |_bounds, _state, _window, _cx| {},
-                )
-                .absolute()
-                .size_full();
                 let row_count = grid::row_count(self.visible.len(), self.columns);
                 let rows =
                     cx.processor(|this: &mut Self, range, _window, cx| this.grid_rows(range, cx));
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(measure)
-                    .child(
+                root.child(self.grid_header(cx)).child(
+                    body.child(
                         uniform_list("thumb-rows", row_count, rows)
                             .track_scroll(&self.grid_scroll)
                             .size_full(),
-                    )
-                    .into_any_element()
+                    ),
+                )
             }
-        };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            .child(body)
+        }
     }
 }
 

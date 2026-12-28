@@ -1,13 +1,16 @@
 mod actions;
+mod controls;
+mod decision_bar;
 mod file_list;
+mod filter_row;
 mod i18n;
 mod job_counter;
-mod left_panel;
 mod process_panel;
 mod right_panel;
 mod shortcut_help;
 mod tag_input;
 mod theme;
+mod top_bar;
 mod trash;
 mod viewer;
 mod workspace;
@@ -60,6 +63,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-left", ExtendPrevious, context),
         KeyBinding::new(mod_key!("a"), SelectAll, context),
         KeyBinding::new("g", ToggleGrid, context),
+        KeyBinding::new("enter", OpenPhoto, context),
         KeyBinding::new("z", ZoomToActual, context),
         KeyBinding::new("f", FitToPanel, context),
         KeyBinding::new("=", ZoomIn, context),
