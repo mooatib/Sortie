@@ -47,5 +47,6 @@ actions!(
         ToggleTheme,
         RunProcess,
         UndoLastRun,
+        UndoEdit,
     ]
 );

@@ -18,7 +18,7 @@ use crate::actions::{
     SelectDown, SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple,
     SetLabelRed, SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4,
     SetRating5, ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, ZoomIn, ZoomOut, ZoomToActual,
+    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit, ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::controls::primary_button;
 use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMode};
@@ -403,6 +403,11 @@ impl SortieWindow {
             list.edit_selection(cx, |session, rows| session.remove_tag_many(rows, name))
         });
         self.after_edit(changed, cx);
+    }
+
+    fn undo_edit(&mut self, cx: &mut Context<Self>) {
+        let changed = self.list.update(cx, |list, cx| list.undo_edit(cx));
+        self.after_edit(usize::from(changed), cx);
     }
 
     fn after_edit(&mut self, changed: usize, cx: &mut Context<Self>) {
@@ -889,6 +894,7 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &MarkUndecided, _window, cx| {
                 this.mark(Decision::Undecided, cx);
             }))
+            .on_action(cx.listener(|this, _: &UndoEdit, _window, cx| this.undo_edit(cx)))
             .on_action(cx.listener(|this, _: &SortByName, _window, cx| {
                 this.sort_by(SortKey::Name, cx);
             }))

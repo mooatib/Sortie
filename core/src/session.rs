@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::decision::{Counters, Decision};
@@ -41,17 +41,21 @@ impl Row {
         }
     }
 
+    fn state(&self) -> FileState {
+        FileState {
+            decision: self.decision,
+            rating: self.rating,
+            label: self.label,
+            tags: self.tags.clone(),
+        }
+    }
+
     fn change(&self) -> Change {
         Change {
             path: self.entry.path.clone(),
             size: self.entry.size,
             mtime_ns: self.entry.mtime_ns(),
-            state: FileState {
-                decision: self.decision,
-                rating: self.rating,
-                label: self.label,
-                tags: self.tags.clone(),
-            },
+            state: self.state(),
         }
     }
 }
@@ -81,11 +85,20 @@ struct TagUse {
 }
 
 #[derive(Debug)]
+struct PreviousState {
+    path: PathBuf,
+    state: FileState,
+}
+
+const MAX_UNDO_STEPS: usize = 200;
+
+#[derive(Debug)]
 pub struct Session {
     root: PathBuf,
     rows: Vec<Row>,
     pending: Vec<Change>,
     tag_use: HashMap<String, TagUse>,
+    undo_steps: VecDeque<Vec<PreviousState>>,
 }
 
 impl Session {
@@ -95,6 +108,7 @@ impl Session {
             rows: Vec::new(),
             pending: Vec::new(),
             tag_use: HashMap::new(),
+            undo_steps: VecDeque::new(),
         };
         for row in &rows {
             for name in row.tags.iter() {
@@ -185,21 +199,15 @@ impl Session {
     }
 
     pub fn set_decision_many(&mut self, indices: &[usize], decision: Decision) -> usize {
-        indices
-            .iter()
-            .filter(|&&ix| self.set_decision(ix, decision))
-            .count()
+        self.edit_many(indices, |session, ix| session.set_decision(ix, decision))
     }
 
     pub fn set_rating_many(&mut self, indices: &[usize], rating: Rating) -> usize {
-        indices
-            .iter()
-            .filter(|&&ix| self.set_rating(ix, rating))
-            .count()
+        self.edit_many(indices, |session, ix| session.set_rating(ix, rating))
     }
 
     pub fn rate_many(&mut self, indices: &[usize], rating: Rating) -> usize {
-        indices.iter().filter(|&&ix| self.rate(ix, rating)).count()
+        self.edit_many(indices, |session, ix| session.rate(ix, rating))
     }
 
     fn rate(&mut self, index: usize, rating: Rating) -> bool {
@@ -215,25 +223,16 @@ impl Session {
     }
 
     pub fn set_label_many(&mut self, indices: &[usize], label: Label) -> usize {
-        indices
-            .iter()
-            .filter(|&&ix| self.set_label(ix, label))
-            .count()
+        self.edit_many(indices, |session, ix| session.set_label(ix, label))
     }
 
     pub fn add_tag_many(&mut self, indices: &[usize], name: &str) -> Result<usize, TagError> {
         let name = normalize_tag(name)?;
-        Ok(indices
-            .iter()
-            .filter(|&&ix| self.add_tag_normalised(ix, &name))
-            .count())
+        Ok(self.edit_many(indices, |session, ix| session.add_tag_normalised(ix, &name)))
     }
 
     pub fn remove_tag_many(&mut self, indices: &[usize], name: &str) -> usize {
-        indices
-            .iter()
-            .filter(|&&ix| self.remove_tag(ix, name))
-            .count()
+        self.edit_many(indices, |session, ix| session.remove_tag(ix, name))
     }
 
     pub fn tag_suggestions(&self, prefix: &str, limit: usize) -> Vec<String> {
@@ -295,6 +294,74 @@ impl Session {
             }
         }
         summary
+    }
+
+    pub fn undo_last_edit(&mut self) -> Vec<usize> {
+        let Some(step) = self.undo_steps.pop_back() else {
+            return Vec::new();
+        };
+        let mut previous: HashMap<PathBuf, FileState> = step
+            .into_iter()
+            .map(|previous| (previous.path, previous.state))
+            .collect();
+        let restored: Vec<(usize, FileState)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, row)| Some((ix, previous.remove(&row.entry.path)?)))
+            .collect();
+        restored
+            .into_iter()
+            .map(|(ix, state)| {
+                self.restore_state(ix, state);
+                ix
+            })
+            .collect()
+    }
+
+    fn restore_state(&mut self, index: usize, state: FileState) {
+        let Some(row) = self.rows.get_mut(index) else {
+            return;
+        };
+        row.decision = state.decision;
+        row.rating = state.rating;
+        row.label = state.label;
+        let replaced = std::mem::replace(&mut row.tags, state.tags.clone());
+        self.pending.push(row.change());
+        for name in replaced.iter() {
+            self.note_tag(name, false);
+        }
+        for name in state.tags.iter() {
+            self.note_tag(name, true);
+        }
+    }
+
+    fn edit_many(
+        &mut self,
+        indices: &[usize],
+        mut edit: impl FnMut(&mut Self, usize) -> bool,
+    ) -> usize {
+        let mut step = Vec::new();
+        for &ix in indices {
+            let Some(row) = self.rows.get(ix) else {
+                continue;
+            };
+            let previous = PreviousState {
+                path: row.entry.path.clone(),
+                state: row.state(),
+            };
+            if edit(self, ix) {
+                step.push(previous);
+            }
+        }
+        let changed = step.len();
+        if changed > 0 {
+            self.undo_steps.push_back(step);
+            if self.undo_steps.len() > MAX_UNDO_STEPS {
+                self.undo_steps.pop_front();
+            }
+        }
+        changed
     }
 
     fn edit(&mut self, index: usize, edit: impl FnOnce(&mut Row) -> bool) -> bool {
@@ -388,6 +455,84 @@ mod tests {
                 row("d.jpg", 4, Decision::Undecided),
             ],
         )
+    }
+
+    #[test]
+    fn undo_restores_one_whole_step_at_a_time() {
+        let mut s = session();
+        let rating = Rating::new(4).expect("valid rating");
+        s.rate_many(&[1, 2, 3], rating);
+        s.set_label_many(&[1], Label::Red);
+        assert_eq!(s.undo_last_edit(), vec![1]);
+        assert_eq!(s.rows()[1].label, Label::None);
+        assert_eq!(s.rows()[1].rating, rating);
+        assert_eq!(s.undo_last_edit(), vec![1, 2, 3]);
+        assert_eq!(s.rows()[1].decision, Decision::Undecided);
+        assert_eq!(s.rows()[2].decision, Decision::Reject);
+        assert_eq!(s.rows()[1].rating, Rating::default());
+        assert!(s.undo_last_edit().is_empty());
+    }
+
+    #[test]
+    fn undo_only_covers_files_that_changed() {
+        let mut s = session();
+        s.set_decision_many(&[0, 1], Decision::Keep);
+        assert_eq!(s.undo_last_edit(), vec![1]);
+        s.set_decision_many(&[0], Decision::Keep);
+        assert!(s.undo_last_edit().is_empty());
+    }
+
+    #[test]
+    fn undo_finds_the_file_after_a_sort() {
+        let mut s = session();
+        s.set_decision_many(&[1], Decision::Reject);
+        assert!(s.apply_order(&[3, 2, 1, 0]));
+        assert_eq!(s.undo_last_edit(), vec![2]);
+        assert_eq!(s.rows()[2].entry.name_lossy(), "b.jpg");
+        assert_eq!(s.rows()[2].decision, Decision::Undecided);
+    }
+
+    #[test]
+    fn undo_queues_the_restored_state_for_saving() {
+        let mut s = session();
+        s.set_decision_many(&[1], Decision::Keep);
+        s.take_pending();
+        s.undo_last_edit();
+        let pending = s.take_pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].path, PathBuf::from("/folder/b.jpg"));
+        assert_eq!(pending[0].state, FileState::default());
+    }
+
+    #[test]
+    fn undo_restores_tags_and_their_use_counts() {
+        let mut s = session();
+        s.add_tag_many(&[0, 1], "beach").expect("valid tag");
+        s.remove_tag_many(&[0, 1], "beach");
+        assert!(s.tags_in_use().is_empty());
+        s.undo_last_edit();
+        assert_eq!(s.tags_in_use(), vec!["beach"]);
+        assert!(s.rows()[1].tags.contains("beach"));
+        s.undo_last_edit();
+        assert!(s.tags_in_use().is_empty());
+        assert!(!s.rows()[1].tags.contains("beach"));
+    }
+
+    #[test]
+    fn undo_history_drops_the_oldest_steps() {
+        let mut s = session();
+        for step in 0..=MAX_UNDO_STEPS {
+            let label = if step % 2 == 0 {
+                Label::Red
+            } else {
+                Label::Blue
+            };
+            s.set_label_many(&[0], label);
+        }
+        let undone = (0..=MAX_UNDO_STEPS)
+            .filter(|_| !s.undo_last_edit().is_empty())
+            .count();
+        assert_eq!(undone, MAX_UNDO_STEPS);
     }
 
     #[test]

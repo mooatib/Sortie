@@ -176,6 +176,37 @@ fn file_info_stays_inside_a_short_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn filmstrip_refits_as_soon_as_the_window_shrinks(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&FILES);
+    let (_view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-3").is_some());
+    vcx.simulate_resize(size(px(560.), px(600.)));
+    vcx.run_until_parked();
+    let first = vcx.debug_bounds("film-0").expect("first tile is shown");
+    assert!(first.left() >= px(0.));
+    assert!(vcx.debug_bounds("film-3").is_none());
+}
+
+#[gpui::test]
+fn fitted_photo_refits_as_soon_as_the_window_shrinks(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&[]);
+    image::RgbaImage::from_pixel(1600, 800, image::Rgba([90, 120, 150, 255]))
+        .save(fx.photos.join("wide.png"))
+        .expect("write png");
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    vcx.simulate_resize(size(px(800.), px(600.)));
+    vcx.run_until_parked();
+    let photo = vcx.debug_bounds("viewer-photo").expect("photo is shown");
+    let viewer = vcx.debug_bounds("viewer").expect("viewer is shown");
+    assert!(photo.left() >= viewer.left() - px(1.));
+    assert!(photo.right() <= viewer.right() + px(1.));
+    assert!(photo.bottom() <= viewer.bottom() + px(1.));
+}
+
+#[gpui::test]
 fn narrow_list_keeps_the_name_column(cx: &mut TestAppContext) {
     let fx = Fixture::new(&FILES);
     let (_view, vcx) = open_window(cx, &fx);

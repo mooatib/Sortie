@@ -138,7 +138,7 @@ pub enum Text {
     DescClipboard,
     DescProcess,
     DescRunProcess,
-    DescUndoRun,
+    DescUndo,
     DescHelp,
     DescTheme,
     DescEscape,
@@ -462,10 +462,10 @@ impl Text {
                 "Coller, couper ou copier dans la zone de tag",
             ),
             Self::DescRunProcess => pick(language, "Run the process", "Lancer le traitement"),
-            Self::DescUndoRun => pick(
+            Self::DescUndo => pick(
                 language,
-                "Undo the last run",
-                "Annuler le dernier traitement",
+                "Undo the last decision, rating, label or tag. In Process: undo the last run",
+                "Annuler la dernière décision, note, étiquette ou tag. Dans Traiter : annuler le dernier traitement",
             ),
             Self::DescProcess => pick(
                 language,
@@ -809,7 +809,7 @@ mod tests {
         Text::DescClipboard,
         Text::DescProcess,
         Text::DescRunProcess,
-        Text::DescUndoRun,
+        Text::DescUndo,
         Text::DescHelp,
         Text::DescTheme,
         Text::DescEscape,

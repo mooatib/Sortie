@@ -378,6 +378,37 @@ impl FileListView {
         changed
     }
 
+    pub fn undo_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = self.selected_path();
+        let position = self.selected_position();
+        let restored = self.session.undo_last_edit();
+        if restored.is_empty() {
+            return false;
+        }
+        self.refresh_visible(position);
+        self.select_restored(&restored);
+        self.notify_selection(before, cx);
+        cx.notify();
+        true
+    }
+
+    fn select_restored(&mut self, restored: &[usize]) {
+        let shown: Vec<usize> = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|row| restored.binary_search(row).is_ok())
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        self.selection.clear();
+        self.selection.select_all(&shown);
+        if let Some(position) = self.selected_position() {
+            self.scroll_to_position(position);
+        }
+    }
+
     pub fn selection_summary(&self) -> SelectionSummary {
         self.session.summarize(&self.selection.targets())
     }
@@ -886,6 +917,7 @@ impl FileListView {
     fn filmstrip(&mut self, cx: &mut Context<Self>) -> Div {
         let strip = div()
             .size_full()
+            .overflow_hidden()
             .flex()
             .flex_row()
             .justify_center()
@@ -1145,11 +1177,13 @@ impl Render for FileListView {
         }
         let entity = cx.entity();
         let measure = canvas(
-            move |bounds, _window, cx| {
+            move |bounds, window, cx| {
                 let width: f32 = bounds.size.width.into();
-                entity.update(cx, |list, cx| match list.mode {
-                    ViewMode::Grid => list.record_grid_width(width, cx),
-                    ViewMode::Photo | ViewMode::List => list.record_width(width, cx),
+                window.defer(cx, move |_window, cx| {
+                    entity.update(cx, |list, cx| match list.mode {
+                        ViewMode::Grid => list.record_grid_width(width, cx),
+                        ViewMode::Photo | ViewMode::List => list.record_width(width, cx),
+                    });
                 });
             },
             |_bounds, _state, _window, _cx| {},

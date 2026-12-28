@@ -38,6 +38,7 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
             ("6, 7, 8, 9", Text::DescLabels),
             ("Ctrl/Cmd + 9", Text::DescPurple),
             ("L", Text::DescClearLabel),
+            ("Ctrl/Cmd + Z", Text::DescUndo),
         ],
     ),
     (
@@ -55,7 +56,6 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
         &[
             ("Ctrl/Cmd + E", Text::DescProcess),
             ("Ctrl/Cmd + Enter", Text::DescRunProcess),
-            ("Ctrl/Cmd + Z", Text::DescUndoRun),
         ],
     ),
     (

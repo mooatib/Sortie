@@ -1,6 +1,6 @@
 use gpui::{TestAppContext, VisualTestContext};
 use sortie_core::db::load;
-use sortie_core::{CancelFlag, Decision, ScanOptions, scan};
+use sortie_core::{CancelFlag, Common, Decision, Filter, ScanOptions, scan};
 
 use super::{Fixture, open_window, settle};
 
@@ -83,4 +83,44 @@ fn tag_typed_in_input_is_saved(cx: &mut TestAppContext) {
         Decision::Keep,
         "escape should return focus to the window"
     );
+}
+
+#[gpui::test]
+fn undo_returns_to_the_file_and_saves_its_old_state(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = view.read_with(vcx, |this, _| this.list().clone());
+    vcx.simulate_keystrokes("x");
+    settle(vcx);
+    assert_eq!(saved_decision(&fx, "a.jpg"), Decision::Reject);
+    assert_eq!(selected_name(&list, vcx), "b.jpg");
+    vcx.simulate_keystrokes("secondary-z");
+    settle(vcx);
+    assert_eq!(selected_name(&list, vcx), "a.jpg");
+    assert_eq!(saved_decision(&fx, "a.jpg"), Decision::Undecided);
+}
+
+#[gpui::test]
+fn undo_brings_back_a_file_hidden_by_the_filter(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = view.read_with(vcx, |this, _| this.list().clone());
+    let undecided = Filter::default().with_decision(Some(Decision::Undecided));
+    view.update(vcx, |this, cx| this.set_filter(undecided, cx));
+    vcx.simulate_keystrokes("p");
+    assert_eq!(list.read_with(vcx, |list, _| list.visible_count()), 2);
+    vcx.simulate_keystrokes("secondary-z");
+    assert_eq!(list.read_with(vcx, |list, _| list.visible_count()), 3);
+    assert_eq!(selected_name(&list, vcx), "a.jpg");
+}
+
+#[gpui::test]
+fn undo_reselects_every_file_of_a_bulk_edit(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = view.read_with(vcx, |this, _| this.list().clone());
+    vcx.simulate_keystrokes("shift-right 5 right secondary-z");
+    let summary = list.read_with(vcx, |list, _| list.selection_summary());
+    assert_eq!(summary.count, 2);
+    assert_eq!(summary.decision, Common::Same(Decision::Undecided));
 }
