@@ -91,6 +91,8 @@ pub enum Text {
     Filter,
     ClearFilters,
     IncludeSubfolders,
+    RecentFolders,
+    NoRecentFolders,
     FilesShown,
     FolderPickerFailed,
     TagNotAdded,
@@ -120,6 +122,7 @@ pub enum Text {
     DescShiftLeftRight,
     DescSelectAll,
     DescGrid,
+    DescFolderMenu,
     DescOpen,
     DescZoomActual,
     DescFit,
@@ -297,6 +300,8 @@ impl Text {
             Self::IncludeSubfolders => {
                 pick(language, "Include subfolders", "Inclure les sous-dossiers")
             }
+            Self::RecentFolders => pick(language, "Recent folders", "Dossiers récents"),
+            Self::NoRecentFolders => pick(language, "No recent folders", "Aucun dossier récent"),
             Self::FilesShown => pick(
                 language,
                 "{shown} of {total} files",
@@ -385,6 +390,11 @@ impl Text {
                 language,
                 "Switch between photo and grid view",
                 "Basculer entre la photo et la grille",
+            ),
+            Self::DescFolderMenu => pick(
+                language,
+                "Open the folder menu",
+                "Ouvrir le menu des dossiers",
             ),
             Self::DescOpen => pick(language, "Open a folder", "Ouvrir un dossier"),
             Self::DescZoomActual => pick(
@@ -764,6 +774,8 @@ mod tests {
         Text::Filter,
         Text::ClearFilters,
         Text::IncludeSubfolders,
+        Text::RecentFolders,
+        Text::NoRecentFolders,
         Text::FilesShown,
         Text::FolderPickerFailed,
         Text::TagNotAdded,
@@ -793,6 +805,7 @@ mod tests {
         Text::DescShiftLeftRight,
         Text::DescSelectAll,
         Text::DescGrid,
+        Text::DescFolderMenu,
         Text::DescOpen,
         Text::DescZoomActual,
         Text::DescFit,

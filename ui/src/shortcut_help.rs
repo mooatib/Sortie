@@ -16,6 +16,7 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
             ("Ctrl/Cmd + A", Text::DescSelectAll),
             ("G", Text::DescGrid),
             ("Enter / Double-click", Text::DescOpenPhoto),
+            ("O", Text::DescFolderMenu),
             ("Ctrl/Cmd + O", Text::DescOpen),
         ],
     ),

@@ -1,11 +1,13 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{
-    ClickEvent, Context, Div, Entity, FocusHandle, Focusable, PathPromptOptions, Subscription,
-    Task, Window, div, prelude::*, px,
+    ClickEvent, Context, Div, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
+    Subscription, Task, Window, div, prelude::*, px,
 };
-use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
+use sortie_core::db::{
+    self, DbError, load::pair_rows, load::states_for, recent::record_opened, writer::write_changes,
+};
 use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
@@ -17,11 +19,13 @@ use crate::actions::{
     FocusTagInput, MarkKeep, MarkReject, MarkUndecided, OpenFolder, OpenPhoto, SelectAll,
     SelectDown, SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple,
     SetLabelRed, SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4,
-    SetRating5, ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit, ZoomIn, ZoomOut, ZoomToActual,
+    SetRating5, ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleFolderMenu,
+    ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit, ZoomIn, ZoomOut,
+    ZoomToActual,
 };
 use crate::controls::primary_button;
 use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMode};
+use crate::folder_menu::{FolderChoice, FolderMenu};
 use crate::i18n::{Language, Text, fill};
 use crate::process_panel::{CloseRequested, ProcessPanel, SourcesChanged};
 use crate::shortcut_help;
@@ -53,6 +57,7 @@ pub struct SortieWindow {
     info_generation: u64,
     pub(crate) process: Option<Entity<ProcessPanel>>,
     pub(crate) shortcut_help: bool,
+    folder_menu: Option<Entity<FolderMenu>>,
     filters_open: bool,
     details_open: bool,
     shortcut_help_focus: FocusHandle,
@@ -162,6 +167,7 @@ impl SortieWindow {
             info_generation: 0,
             process: None,
             shortcut_help: false,
+            folder_menu: None,
             filters_open: false,
             details_open: false,
             shortcut_help_focus: cx.focus_handle(),
@@ -272,6 +278,7 @@ impl SortieWindow {
         if self.picker_open {
             return;
         }
+        self.close_folder_menu(window, cx);
         self.picker_open = true;
         let language = Language::current(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -309,9 +316,48 @@ impl SortieWindow {
 
     pub fn toggle_subfolders(&mut self, cx: &mut Context<Self>) {
         self.include_subfolders = !self.include_subfolders;
+        let include = self.include_subfolders;
+        if let Some(menu) = &self.folder_menu {
+            menu.update(cx, |menu, cx| menu.set_include_subfolders(include, cx));
+        }
         if let Some(folder) = self.folder.clone() {
             self.start_scan(folder, cx);
         } else {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_menu.is_some() {
+            self.close_folder_menu(window, cx);
+            return;
+        }
+        let folder = self.folder.clone();
+        let include = self.include_subfolders;
+        let db_path = self.db_path.clone();
+        let menu = cx.new(|cx| FolderMenu::new(folder, include, db_path, cx));
+        cx.subscribe_in(
+            &menu,
+            window,
+            |this, _menu, choice: &FolderChoice, window, cx| match choice {
+                FolderChoice::Browse => this.open_folder(window, cx),
+                FolderChoice::ToggleSubfolders => this.toggle_subfolders(cx),
+                FolderChoice::Recent(folder) => {
+                    this.close_folder_menu(window, cx);
+                    this.open_path(folder.clone(), cx);
+                }
+            },
+        )
+        .detach();
+        let handle = menu.focus_handle(cx);
+        window.focus(&handle, cx);
+        self.folder_menu = Some(menu);
+        cx.notify();
+    }
+
+    fn close_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_menu.take().is_some() {
+            window.focus(&self.focus, cx);
             cx.notify();
         }
     }
@@ -474,6 +520,11 @@ impl SortieWindow {
                     {
                         save_error = Some(message);
                     }
+                    if let Some(db) = db_path.as_deref()
+                        && let Err(message) = remember_folder(db, &folder)
+                    {
+                        eprintln!("could not remember the opened folder: {message}");
+                    }
                     let mut result = scan(&folder, options, &cancel);
                     if result.cancelled {
                         return ScanOutcome {
@@ -613,8 +664,8 @@ impl SortieWindow {
         self.folder.as_ref()
     }
 
-    pub(crate) fn include_subfolders(&self) -> bool {
-        self.include_subfolders
+    pub(crate) fn folder_menu(&self) -> Option<&Entity<FolderMenu>> {
+        self.folder_menu.as_ref()
     }
 
     pub(crate) fn scanning(&self) -> bool {
@@ -660,7 +711,22 @@ fn save_changes(
     write_changes(&mut conn, root, changes).map_err(|e| e.to_string())
 }
 
+fn remember_folder(db_path: &std::path::Path, folder: &std::path::Path) -> Result<(), DbError> {
+    let conn = db::open(db_path)?;
+    record_opened(&conn, folder, SystemTime::now())
+}
+
 impl SortieWindow {
+    fn folder_menu_backdrop(&self, cx: &mut Context<Self>) -> Div {
+        div().absolute().size_full().occlude().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, window, cx| {
+                this.close_folder_menu(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
     fn welcome(&self, cx: &mut Context<Self>) -> Div {
         let palette = Palette::current(cx);
         let language = Language::current(cx);
@@ -822,6 +888,9 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleFolderMenu, window, cx| {
+                this.toggle_folder_menu(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
                 this.toggle_theme(cx);
             }))
@@ -931,6 +1000,9 @@ impl Render for SortieWindow {
             .child(match self.folder {
                 Some(_) => self.browser(cx),
                 None => self.welcome(cx),
+            })
+            .when(self.folder_menu.is_some(), |root| {
+                root.child(self.folder_menu_backdrop(cx))
             })
             .children(self.process.clone())
             .when(self.shortcut_help, |root| {

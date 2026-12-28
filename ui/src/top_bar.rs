@@ -1,8 +1,9 @@
-use gpui::{ClickEvent, Context, Div, Stateful, div, prelude::*, px, relative};
+use gpui::{ClickEvent, Context, Div, Stateful, deferred, div, prelude::*, px, relative};
 use sortie_core::{Counters, Decision, Filter};
 
 use crate::controls::{button, key_hint, primary_button};
 use crate::file_list::ViewMode;
+use crate::folder_menu::folder_name;
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::{Mode, Palette};
 use crate::workspace::SortieWindow;
@@ -55,24 +56,30 @@ fn process_button(decided: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div
         }))
 }
 
-fn folder_button(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
+fn folder_button(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
     let palette = Palette::current(cx);
-    let language = Language::current(cx);
     let label = match view.folder() {
-        Some(folder) => folder
-            .file_name()
-            .unwrap_or(folder.as_os_str())
-            .to_string_lossy()
-            .into_owned(),
-        None => Text::OpenFolderButton.get(language).to_string(),
+        Some(folder) => folder_name(folder),
+        None => Text::OpenFolder.get(Language::current(cx)).to_string(),
     };
-    button(palette, "open-folder", false)
-        .debug_selector(|| "open-folder".into())
+    let menu = view.folder_menu().cloned();
+    let trigger = button(palette, "folder-menu-button", menu.is_some())
+        .debug_selector(|| "folder-menu-button".into())
         .max_w(px(220.))
-        .child(div().truncate().child(label))
+        .child(div().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child("▼"),
+        )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.open_folder(window, cx);
-        }))
+            this.toggle_folder_menu(window, cx);
+        }));
+    div().relative().flex_none().child(trigger).children(
+        menu.map(|menu| deferred(div().absolute().top_full().left_0().mt_1().child(menu))),
+    )
 }
 
 fn progress(

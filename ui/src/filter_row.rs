@@ -19,7 +19,6 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
     let tags = list.session().tags_in_use();
     let shown = list.visible_count();
     let total = list.session().rows().len();
-    let subfolders = view.include_subfolders();
     div()
         .flex()
         .flex_row()
@@ -38,14 +37,6 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
         .when(!tags.is_empty() || filter.tag.is_some(), |row| {
             row.child(tag_group(&filter, &tags, cx))
         })
-        .child(
-            button(palette, "toggle-subfolders", subfolders)
-                .debug_selector(|| "toggle-subfolders".into())
-                .child(Text::IncludeSubfolders.get(language))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.toggle_subfolders(cx);
-                })),
-        )
         .when(filter.is_active(), |row| {
             row.child(div().text_color(palette.text_muted).child(fill(
                 Text::FilesShown.get(language),

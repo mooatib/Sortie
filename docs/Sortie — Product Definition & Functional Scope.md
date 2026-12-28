@@ -38,8 +38,8 @@ Users loop between steps 2 and 4 as often as needed; a typical photo session is 
 
 The app is a single window built around the photo (changed on 2026-12-28 after the UI review; the earlier design had three columns).
 
-- **Top bar:** source folder, decision counts that also filter by decision, Filter, view switch (Photo, Grid, List), theme, help and Process.
-- **Filter row:** opens under the top bar; rating, label, tag and subfolders.
+- **Top bar:** source folder menu (open a folder, include subfolders, last 10 folders), decision counts that also filter by decision, Filter, view switch (Photo, Grid, List), theme, help and Process.
+- **Filter row:** opens under the top bar; rating, label and tag.
 - **Centre:** the photo with its filmstrip, or the full grid or list. The decision bar (Keep, Reject, Undecided, stars, labels) stays under it in every view.
 - **Right panel:** tags first, then photo details.
 

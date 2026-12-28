@@ -3,6 +3,7 @@ mod controls;
 mod decision_bar;
 mod file_list;
 mod filter_row;
+mod folder_menu;
 mod i18n;
 mod job_counter;
 mod process_panel;
@@ -43,7 +44,8 @@ macro_rules! mod_key {
 #[cfg(test)]
 mod tests;
 
-const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp";
+const WINDOW_CONTEXT: &str =
+    "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp && !FolderMenu";
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
@@ -53,6 +55,7 @@ pub fn bind_keys(cx: &mut App) {
             OpenFolder,
             Some("SortieWindow && !ShortcutHelp"),
         ),
+        KeyBinding::new("o", ToggleFolderMenu, context),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
@@ -105,6 +108,14 @@ pub fn bind_keys(cx: &mut App) {
             Some(process_panel::KEY_CONTEXT),
         ),
         KeyBinding::new(mod_key!("z"), UndoLastRun, Some(process_panel::KEY_CONTEXT)),
+    ]);
+    let menu_context = Some(folder_menu::KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("o", ToggleFolderMenu, menu_context),
+        KeyBinding::new("escape", ToggleFolderMenu, menu_context),
+        KeyBinding::new("down", NextFolderChoice, menu_context),
+        KeyBinding::new("up", PreviousFolderChoice, menu_context),
+        KeyBinding::new("enter", ConfirmFolderChoice, menu_context),
     ]);
     let tag_context = Some(tag_input::KEY_CONTEXT);
     cx.bind_keys([

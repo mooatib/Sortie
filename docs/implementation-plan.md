@@ -131,4 +131,4 @@ and `cargo test --workspace`. Requirement IDs refer to the product definition.
 
 ## Later (Should / Could, after the MVP)
 
-Embedded XMP/IPTC writing, rename patterns (OUT-04), recent folders (SRC-04), number-key tags (TAG-07), external metadata change detection (TAG-08), camera/lens/size filters (FLT-05/06), sort by rating/decision (SRT-02), video and PDF preview (VWR-05), CSV log (PRC-06), filter presets, duplicate detection, compare view, device detection.
+Embedded XMP/IPTC writing, rename patterns (OUT-04), number-key tags (TAG-07), external metadata change detection (TAG-08), camera/lens/size filters (FLT-05/06), sort by rating/decision (SRT-02), video and PDF preview (VWR-05), CSV log (PRC-06), filter presets, duplicate detection, compare view, device detection.
