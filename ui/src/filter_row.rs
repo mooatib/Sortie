@@ -35,7 +35,7 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
         .border_color(palette.divider)
         .child(ratings(&filter, cx))
         .child(labels(&filter, cx))
-        .when(!tags.is_empty(), |row| {
+        .when(!tags.is_empty() || filter.tag.is_some(), |row| {
             row.child(tag_group(&filter, &tags, cx))
         })
         .child(
@@ -159,16 +159,21 @@ fn tag_group(filter: &Filter, tags: &[String], cx: &mut Context<SortieWindow>) -
         filter.clone().with_tag(None),
         cx,
     )
+    .debug_selector(|| "filter-tag-any".into())
     .child(Text::FilterAny.get(language));
     let choices: Vec<_> = listed
         .into_iter()
         .map(|name| {
             choice(
-                SharedString::from(format!("filter-tag-{}", sortie_core::tags::tag_key(&name))),
+                SharedString::from(format!(
+                    "filter-tag-named-{}",
+                    sortie_core::tags::tag_key(&name)
+                )),
                 is_active(&name),
                 filter.clone().with_tag(Some(name.clone())),
                 cx,
             )
+            .debug_selector(|| format!("filter-tag-named-{name}"))
             .max_w(px(MAX_TAG_WIDTH))
             .child(div().truncate().child(name))
         })

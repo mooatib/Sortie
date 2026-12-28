@@ -35,8 +35,31 @@ pub fn render(
         .gap_2()
         .p_3()
         .child(div().text_base().child(title))
-        .child(tag_input.clone())
-        .child(tag_chips(summary, lang, cx));
+        .child(tag_input.clone());
+    let body = div()
+        .id("file-info")
+        .debug_selector(|| "file-info".into())
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .pb_3()
+        .child(tag_chips(summary, lang, cx).flex_none())
+        .when(single, |body| {
+            body.children(photo_lines(info).map(|line| div().child(line)))
+                .child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child(size_line(row, info)),
+                )
+                .child(details_toggle(details_open, cx))
+                .when(details_open, |list| {
+                    list.children(detail_rows(palette, row, info, lang))
+                })
+        });
     div()
         .w(px(PANEL_WIDTH))
         .h_full()
@@ -47,31 +70,7 @@ pub fn render(
         .border_color(palette.divider)
         .text_sm()
         .child(head)
-        .when(single, |panel| {
-            panel.child(
-                div()
-                    .id("file-info")
-                    .debug_selector(|| "file-info".into())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .px_3()
-                    .pb_3()
-                    .children(photo_lines(info).map(|line| div().child(line)))
-                    .child(
-                        div()
-                            .text_color(palette.text_muted)
-                            .child(size_line(row, info)),
-                    )
-                    .child(details_toggle(details_open, cx))
-                    .when(details_open, |list| {
-                        list.children(detail_rows(palette, row, info, lang))
-                    }),
-            )
-        })
+        .child(body)
 }
 
 fn photo_lines(info: Option<&Metadata>) -> impl Iterator<Item = String> {
@@ -177,6 +176,7 @@ fn tag_chips(
         let to_remove = name.clone();
         div()
             .id(format!("tag-{some}-{name}"))
+            .debug_selector(|| format!("chip-{name}"))
             .flex()
             .flex_row()
             .items_center()

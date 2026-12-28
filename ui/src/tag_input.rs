@@ -3,9 +3,9 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, deferred, div, fill, point, prelude::*, px, relative, size,
+    KeyContext, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::i18n::{Language, Text};
@@ -34,6 +34,8 @@ actions!(
 );
 
 pub const KEY_CONTEXT: &str = "TagInput";
+
+pub const EMPTY_KEY_CONTEXT: &str = "TagInputEmpty";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagInputEvent {
@@ -77,6 +79,15 @@ impl TagInput {
 
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add(KEY_CONTEXT);
+        if self.content.is_empty() {
+            context.add(EMPTY_KEY_CONTEXT);
+        }
+        context
     }
 
     pub fn set_suggestions(&mut self, suggestions: Vec<String>, cx: &mut Context<Self>) {
@@ -720,6 +731,7 @@ impl Render for TagInput {
         let focused = self.focus_handle.is_focused(window);
         let dropdown = (focused && !self.suggestions.is_empty()).then(|| {
             let list = div()
+                .debug_selector(|| "tag-suggestions".into())
                 .absolute()
                 .top_full()
                 .left_0()
@@ -755,7 +767,7 @@ impl Render for TagInput {
         div()
             .relative()
             .w_full()
-            .key_context(KEY_CONTEXT)
+            .key_context(self.key_context())
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::submit))

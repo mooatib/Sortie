@@ -26,6 +26,21 @@ pub fn render(summary: &SelectionSummary, cx: &mut Context<SortieWindow>) -> Div
         .child(labels(summary.label, cx))
 }
 
+fn mixed_note<T: PartialEq>(
+    current: Common<T>,
+    selector: &'static str,
+    cx: &Context<SortieWindow>,
+) -> Option<Div> {
+    (current == Common::Mixed).then(|| {
+        div()
+            .debug_selector(|| selector.into())
+            .px_1()
+            .text_sm()
+            .text_color(Palette::current(cx).text_muted)
+            .child(Text::Mixed.get(Language::current(cx)))
+    })
+}
+
 fn decisions(current: Common<Decision>, cx: &mut Context<SortieWindow>) -> Div {
     let language = Language::current(cx);
     let palette = Palette::current(cx);
@@ -55,6 +70,7 @@ fn decisions(current: Common<Decision>, cx: &mut Context<SortieWindow>) -> Div {
     div()
         .flex()
         .flex_row()
+        .items_center()
         .gap_2()
         .children(choices.map(|(id, text, key, decision, color)| {
             button(palette, id, current == Common::Same(decision))
@@ -66,6 +82,7 @@ fn decisions(current: Common<Decision>, cx: &mut Context<SortieWindow>) -> Div {
                     this.mark(decision, cx);
                 }))
         }))
+        .children(mixed_note(current, "mixed-decision", cx))
 }
 
 fn stars(current: Common<Rating>, cx: &mut Context<SortieWindow>) -> Div {
@@ -77,7 +94,9 @@ fn stars(current: Common<Rating>, cx: &mut Context<SortieWindow>) -> Div {
     div()
         .flex()
         .flex_row()
+        .items_center()
         .children((1..=Rating::MAX).map(|value| star(value, filled, palette, cx)))
+        .children(mixed_note(current, "mixed-rating", cx))
 }
 
 fn star(value: u8, filled: u8, palette: Palette, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
@@ -105,6 +124,7 @@ fn labels(current: Common<Label>, cx: &mut Context<SortieWindow>) -> Div {
     div()
         .flex()
         .flex_row()
+        .items_center()
         .gap_1()
         .children(Label::COLOURS.into_iter().enumerate().map(|(ix, label)| {
             let active = current == Common::Same(label);
@@ -128,4 +148,5 @@ fn labels(current: Common<Label>, cx: &mut Context<SortieWindow>) -> Div {
                     this.set_label(next, cx);
                 }))
         }))
+        .children(mixed_note(current, "mixed-label", cx))
 }

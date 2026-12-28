@@ -420,11 +420,14 @@ impl SortieWindow {
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let prefix = self.tag_input.read(cx).text().to_string();
-        let suggestions = self
-            .list
-            .read(cx)
-            .session()
-            .tag_suggestions(&prefix, MAX_SUGGESTIONS);
+        let suggestions = if prefix.trim().is_empty() {
+            Vec::new()
+        } else {
+            self.list
+                .read(cx)
+                .session()
+                .tag_suggestions(&prefix, MAX_SUGGESTIONS)
+        };
         self.tag_input
             .update(cx, |input, cx| input.set_suggestions(suggestions, cx));
     }

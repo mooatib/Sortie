@@ -114,6 +114,7 @@ pub struct FileListView {
     pub(crate) columns: usize,
     grid_width: Option<f32>,
     width: Option<f32>,
+    held_strip_start: Option<usize>,
     tile_step: usize,
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
@@ -142,6 +143,7 @@ impl FileListView {
             columns: 4,
             grid_width: None,
             width: None,
+            held_strip_start: None,
             tile_step: DEFAULT_TILE_STEP,
             thumb_dir,
             cache_pruned: false,
@@ -540,6 +542,7 @@ impl FileListView {
     }
 
     fn refresh_visible(&mut self, prefer_position: Option<usize>) {
+        self.held_strip_start = None;
         self.visible = self.session.visible(&self.filter);
         self.selection.retain_visible(&self.visible);
         if self.selection.cursor().is_none() {
@@ -568,7 +571,8 @@ impl FileListView {
         self.scroll_to_position(position);
     }
 
-    fn scroll_to_position(&self, position: usize) {
+    fn scroll_to_position(&mut self, position: usize) {
+        self.held_strip_start = None;
         match self.mode {
             ViewMode::Photo => {}
             ViewMode::List => self
@@ -927,14 +931,24 @@ impl FileListView {
             return strip;
         };
         let fit = grid::columns(width - 2.0 * TILE_GAP, FILM_TILE_WIDTH, TILE_GAP);
-        let shown = grid::strip_range(cursor, fit, self.visible.len());
+        let items = self.visible.len();
+        let shown = match self.held_strip_start {
+            Some(start) => grid::held_strip_range(start, cursor, fit, items),
+            None => grid::strip_range(cursor, fit, items),
+        };
+        let strip_start = shown.start;
         let tiles: Vec<Stateful<Div>> = shown
-            .filter_map(|position| self.film_tile(position, cx))
+            .filter_map(|position| self.film_tile(position, strip_start, cx))
             .collect();
         strip.children(tiles)
     }
 
-    fn film_tile(&mut self, position: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn film_tile(
+        &mut self,
+        position: usize,
+        strip_start: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let index = *self.visible.get(position)?;
         let row = self.session.rows().get(index)?;
         let entry = row.entry.clone();
@@ -961,6 +975,7 @@ impl FileListView {
                 .border_color(tile_border(state, palette))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                    this.held_strip_start = Some(strip_start);
                     this.click_position(position, event, cx);
                 }))
                 .child(

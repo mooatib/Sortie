@@ -124,5 +124,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(mod_key!("v"), tag_input::Paste, tag_context),
         KeyBinding::new(mod_key!("x"), tag_input::Cut, tag_context),
         KeyBinding::new(mod_key!("c"), tag_input::Copy, tag_context),
+        KeyBinding::new(mod_key!("z"), UndoEdit, Some(tag_input::EMPTY_KEY_CONTEXT)),
     ]);
 }
