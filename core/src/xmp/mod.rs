@@ -4,6 +4,7 @@ mod walk;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::tags::{Label, Rating};
@@ -41,20 +42,23 @@ pub fn existing_sidecar_path(media: &Path) -> PathBuf {
     let (Some(parent), Some(name)) = (canonical.parent(), canonical.file_name()) else {
         return canonical;
     };
-    if std::fs::symlink_metadata(&canonical).is_ok() {
-        return canonical;
-    }
     let wanted = name.to_string_lossy().to_lowercase();
     let Ok(entries) = std::fs::read_dir(parent) else {
         return canonical;
     };
-    let mut matches: Vec<PathBuf> = entries
+    let mut matches: Vec<OsString> = entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)
-        .map(|entry| entry.path())
+        .map(|entry| entry.file_name())
+        .filter(|found| found.to_string_lossy().to_lowercase() == wanted)
         .collect();
+    if matches.iter().any(|found| found == name) {
+        return canonical;
+    }
     matches.sort();
-    matches.into_iter().next().unwrap_or(canonical)
+    match matches.into_iter().next() {
+        Some(found) => parent.join(found),
+        None => canonical,
+    }
 }
 
 pub fn render_sidecar(existing: Option<&[u8]>, meta: &XmpMetadata) -> Result<Vec<u8>, XmpError> {
