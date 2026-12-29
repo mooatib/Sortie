@@ -4,8 +4,8 @@ use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Stateful,
-    Window, div, prelude::*, px, uniform_list,
+    ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable, Hsla,
+    PathPromptOptions, Stateful, Window, div, prelude::*, px, uniform_list,
 };
 use sortie_core::db;
 use sortie_core::{
@@ -16,7 +16,7 @@ use sortie_core::{
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
-use crate::controls::{button, primary_button};
+use crate::controls::{button, check_column, checkbox, menu_row, primary_button};
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::Palette;
 use crate::trash::TrashHandle;
@@ -24,6 +24,14 @@ use crate::trash::TrashHandle;
 pub const KEY_CONTEXT: &str = "ProcessPanel";
 
 const ROW_HEIGHT: f32 = 24.0;
+
+const SETTINGS_WIDTH: f32 = 300.0;
+
+const PROBLEMS_MAX_HEIGHT: f32 = 160.0;
+
+const ERRORS_MAX_HEIGHT: f32 = 140.0;
+
+const UNAVAILABLE_OPACITY: f32 = 0.4;
 
 const MAX_SKIPPED_SHOWN: usize = 200;
 
@@ -268,19 +276,6 @@ impl ProcessPanel {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn rejected_count(&self) -> usize {
-        let Some(Ok(plan)) = &self.plan else {
-            return 0;
-        };
-        if !self.settings.move_rejected {
-            return 0;
-        }
-        plan.operations
-            .iter()
-            .filter(|op| self.rejects.iter().any(|item| item.path == op.source))
-            .count()
     }
 
     #[cfg(test)]
@@ -611,7 +606,26 @@ impl ProcessPanel {
             .collect()
     }
 
-    fn run_section(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn run_label(&self, language: Language) -> String {
+        match &self.plan {
+            Some(Ok(plan)) => plan_action(plan, language),
+            _ => None,
+        }
+        .unwrap_or_else(|| strategy_name(self.settings.strategy, language).to_string())
+    }
+
+    pub(crate) fn summary(&self, language: Language) -> String {
+        match &self.plan {
+            Some(Ok(plan)) => summary_text(plan, language),
+            _ => String::new(),
+        }
+    }
+
+    pub(crate) fn needs_target(&self) -> bool {
+        matches!(self.plan, Some(Err(PlanError::NoTarget)))
+    }
+
+    fn action_bar(&self, cx: &mut Context<Self>) -> Div {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
         let can_run = self.can_run();
@@ -620,40 +634,75 @@ impl ProcessPanel {
         let run_button = if can_run {
             primary_button(palette, "process-run")
         } else {
-            button(palette, "process-run", false)
+            button(palette, "process-run", false).opacity(UNAVAILABLE_OPACITY)
         };
-        let mut buttons = div().flex().flex_row().gap_2().items_center().child(
-            run_button
-                .child(Text::RunButton.get(language))
-                .debug_selector(|| "process-run".into())
-                .when(!can_run, |b| b.opacity(0.4))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
-        );
-        if running {
-            buttons = buttons.child(
-                button(palette, "process-cancel", false)
-                    .child(Text::CancelButton.get(language))
-                    .debug_selector(|| "process-cancel".into())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
-            );
-        }
-        if let Some(run_id) = self.undo_target {
-            buttons = buttons.child(
-                button(palette, "process-undo", false)
-                    .child(Text::UndoLastRun.get(language))
-                    .debug_selector(|| "process-undo".into())
-                    .when(busy, |b| b.opacity(0.4))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.start_undo(cx);
-                    })),
-            );
-            buttons = buttons.child(div().text_sm().text_color(palette.text_muted).child(fill(
-                Text::RunNumber.get(language),
-                &[("run", &run_id.to_string())],
-            )));
-        }
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(|| "process-summary".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.summary(language)),
+            )
+            .when_some(self.undo_target, |bar, run_id| {
+                bar.child(
+                    button(palette, "process-undo", false)
+                        .debug_selector(|| "process-undo".into())
+                        .child(Text::UndoLastRun.get(language))
+                        .child(div().text_color(palette.text_muted).child(fill(
+                            Text::RunNumber.get(language),
+                            &[("run", &run_id.to_string())],
+                        )))
+                        .when(busy, |b| b.opacity(UNAVAILABLE_OPACITY))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.start_undo(cx);
+                        })),
+                )
+            })
+            .when(running, |bar| {
+                bar.child(
+                    button(palette, "process-cancel", false)
+                        .debug_selector(|| "process-cancel".into())
+                        .child(Text::CancelButton.get(language))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.cancel_run(cx);
+                        })),
+                )
+            })
+            .child(
+                run_button
+                    .debug_selector(|| "process-run".into())
+                    .child(self.run_label(language))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
+            )
+    }
 
-        let mut section = div().flex().flex_col().gap_1().child(buttons);
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        let palette = Palette::current(cx);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_2()
+            .p_3()
+            .border_t_1()
+            .border_color(palette.divider)
+            .text_sm()
+            .child(self.status(cx))
+            .when_some(self.notice.clone(), |footer, notice| {
+                footer.child(div().text_color(palette.warning).child(notice))
+            })
+            .child(self.action_bar(cx))
+    }
+
+    fn status(&self, cx: &mut Context<Self>) -> Div {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
+        let mut section = div().flex().flex_col().gap_1();
         if self.db_path.is_none() {
             section = section.child(
                 div()
@@ -722,11 +771,17 @@ impl ProcessPanel {
                 section
                     .child(div().text_sm().child(head))
                     .when(!report.failed.is_empty(), |s| {
-                        s.child(error_list("run-errors", &report.failed, language, palette))
+                        s.child(error_list(
+                            "run-errors",
+                            &report.failed,
+                            palette.error,
+                            language,
+                            palette,
+                        ))
                     })
             }
             RunStatus::Failed(message) => {
-                section.child(div().text_sm().text_color(palette.warning).child(fill(
+                section.child(div().text_sm().text_color(palette.error).child(fill(
                     Text::RunFailed.get(language),
                     &[("message", message.as_str())],
                 )))
@@ -758,12 +813,13 @@ impl ProcessPanel {
                     s.child(error_list(
                         "undo-problems",
                         &report.problems,
+                        palette.warning,
                         language,
                         palette,
                     ))
                 }),
             UndoStatus::Failed(message) => {
-                section.child(div().text_sm().text_color(palette.warning).child(fill(
+                section.child(div().text_sm().text_color(palette.error).child(fill(
                     Text::UndoFailed.get(language),
                     &[("message", message.as_str())],
                 )))
@@ -772,158 +828,295 @@ impl ProcessPanel {
         section
     }
 
-    fn controls(&self, cx: &mut Context<Self>) -> Div {
+    fn example(&self, language: Language) -> Option<String> {
+        let item = self.items.first()?;
+        let path = self.settings.pattern.render(&PatternInput {
+            date: item.date,
+            tags: &item.tags,
+        });
+        Some(if path.as_os_str().is_empty() {
+            Text::ExampleBase.get(language).to_string()
+        } else {
+            fill(
+                Text::ExamplePath.get(language),
+                &[("path", &path.display().to_string())],
+            )
+        })
+    }
+
+    fn output_section(&self, cx: &mut Context<Self>) -> Div {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
-        let strategies = [
-            ("strategy-copy", Text::Copy.get(language), Strategy::Copy),
-            ("strategy-move", Text::Move.get(language), Strategy::Move),
-            (
-                "strategy-in-place",
-                Text::OrganizeInPlace.get(language),
-                Strategy::OrganizeInPlace,
-            ),
+        let choices = [
+            ("strategy-copy", Strategy::Copy),
+            ("strategy-move", Strategy::Move),
+            ("strategy-in-place", Strategy::OrganizeInPlace),
         ];
-        let mut strategy_row = div().flex().flex_row().gap_2().items_center();
-        strategy_row = strategy_row.child(div().w(px(80.)).child(Text::OutputLabel.get(language)));
-        for (id, label, strategy) in strategies {
-            let active = self.settings.strategy == strategy;
-            strategy_row = strategy_row.child(
-                button(palette, id, active)
-                    .child(label)
-                    .debug_selector(|| format!("process-{id}"))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_strategy(strategy, cx);
-                    })),
-            );
-        }
+        section(Text::OutputLabel.get(language), palette).children(choices.map(|(id, strategy)| {
+            choice(
+                palette,
+                id,
+                self.settings.strategy == strategy,
+                strategy_name(strategy, language),
+            )
+            .debug_selector(|| format!("process-{id}"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.set_strategy(strategy, cx);
+            }))
+        }))
+    }
 
-        let move_rejected = self.settings.move_rejected;
-        let rejected_row = div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .items_center()
-            .child(div().w(px(80.)).child(Text::RejectedLabel.get(language)))
-            .child(
-                button(palette, "toggle-move-rejected", move_rejected)
-                    .child(Text::MoveRejected.get(language))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.toggle_move_rejected(cx);
-                    })),
-            );
-
-        let write_sidecars = self.settings.write_sidecars;
-        let sidecars_row = div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .items_center()
-            .child(div().w(px(80.)).child(Text::Tags.get(language)))
-            .child(
-                button(palette, "toggle-write-sidecars", write_sidecars)
-                    .child(Text::WriteSidecars.get(language))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.toggle_write_sidecars(cx);
-                    })),
-            );
-
-        let target_text = match (self.settings.strategy, &self.settings.target) {
-            (Strategy::OrganizeInPlace, _) => fill(
+    fn target_section(&self, cx: &mut Context<Self>) -> Div {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
+        let in_place = self.settings.strategy == Strategy::OrganizeInPlace;
+        let shown = match (in_place, &self.settings.target) {
+            (true, _) => fill(
                 Text::InsideFolder.get(language),
                 &[("path", &self.root.display().to_string())],
             ),
-            (_, Some(target)) => target.display().to_string(),
-            (_, None) => Text::NoFolderChosen.get(language).to_string(),
+            (false, Some(target)) => target.display().to_string(),
+            (false, None) => Text::NoFolderChosen.get(language).to_string(),
         };
-        let in_place = self.settings.strategy == Strategy::OrganizeInPlace;
-        let target_row = div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .items_center()
-            .child(div().w(px(80.)).child(Text::Target.get(language)))
-            .child(
-                button(palette, "pick-target", false)
-                    .child(Text::ChooseFolder.get(language))
-                    .when(in_place, |b| b.opacity(0.4))
-                    .debug_selector(|| "process-choose-target".into())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        if this.settings.strategy != Strategy::OrganizeInPlace {
-                            this.pick_target(cx);
-                        }
-                    })),
-            )
+        let pick = if self.needs_target() {
+            primary_button(palette, "pick-target")
+        } else {
+            button(palette, "pick-target", false)
+        };
+        section(Text::Target.get(language), palette)
             .child(
                 div()
-                    .flex_1()
-                    .truncate()
+                    .flex()
+                    .flex_row()
+                    .px_2()
                     .text_color(palette.text_muted)
-                    .child(target_text),
-            );
+                    .child(path_cell(shown)),
+            )
+            .child(
+                div().flex().flex_row().px_2().child(
+                    pick.debug_selector(|| "process-choose-target".into())
+                        .child(Text::ChooseFolder.get(language))
+                        .when(in_place, |b| b.opacity(UNAVAILABLE_OPACITY))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            if this.settings.strategy != Strategy::OrganizeInPlace {
+                                this.pick_target(cx);
+                            }
+                        })),
+                ),
+            )
+    }
 
-        let mut pattern_row = div().flex().flex_row().gap_2().items_center();
-        pattern_row = pattern_row.child(div().w(px(80.)).child(Text::Folders.get(language)));
-        for (index, (label, _)) in PRESETS.iter().enumerate() {
-            let active = self.preset == index;
-            pattern_row = pattern_row.child(
-                button(palette, ("preset", index), active)
-                    .child(label.get(language))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_preset(index, cx);
-                    })),
-            );
-        }
-        let example = self
-            .items
-            .first()
-            .map(|item| {
-                let path = self.settings.pattern.render(&PatternInput {
-                    date: item.date,
-                    tags: &item.tags,
-                });
-                if path.as_os_str().is_empty() {
-                    Text::ExampleBase.get(language).to_string()
-                } else {
-                    fill(
-                        Text::ExamplePath.get(language),
-                        &[("path", &path.display().to_string())],
-                    )
-                }
-            })
-            .unwrap_or_default();
+    fn folders_section(&self, cx: &mut Context<Self>) -> Div {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
+        section(Text::Folders.get(language), palette)
+            .children(PRESETS.iter().enumerate().map(|(index, (label, _))| {
+                choice(
+                    palette,
+                    ("preset", index),
+                    self.preset == index,
+                    label.get(language),
+                )
+                .debug_selector(|| format!("process-preset-{index}"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_preset(index, cx);
+                }))
+            }))
+            .children(
+                self.example(language)
+                    .map(|example| div().px_2().text_color(palette.text_muted).child(example)),
+            )
+    }
 
+    fn options_section(&self, cx: &mut Context<Self>) -> Div {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
+        section(Text::OptionsLabel.get(language), palette)
+            .child(
+                checkbox(
+                    palette,
+                    "toggle-move-rejected",
+                    self.settings.move_rejected,
+                    Text::MoveRejected.get(language),
+                )
+                .debug_selector(|| "process-move-rejected".into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.toggle_move_rejected(cx);
+                })),
+            )
+            .child(
+                checkbox(
+                    palette,
+                    "toggle-write-sidecars",
+                    self.settings.write_sidecars,
+                    Text::WriteSidecars.get(language),
+                )
+                .debug_selector(|| "process-write-sidecars".into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.toggle_write_sidecars(cx);
+                })),
+            )
+    }
+
+    fn settings_column(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = Palette::current(cx);
         div()
+            .id("process-settings")
+            .debug_selector(|| "process-settings".into())
+            .w(px(SETTINGS_WIDTH))
+            .h_full()
+            .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(strategy_row)
-            .child(target_row)
-            .child(pattern_row)
-            .child(rejected_row)
-            .child(sidecars_row)
-            .child(
-                div()
-                    .pl(px(88.))
-                    .text_sm()
-                    .text_color(palette.text_muted)
-                    .child(fill(
-                        Text::PresetNote.get(language),
-                        &[("example", &example)],
-                    )),
+            .gap_4()
+            .p_3()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(palette.divider)
+            .text_sm()
+            .when(self.busy(), |column| column.opacity(UNAVAILABLE_OPACITY))
+            .child(self.output_section(cx))
+            .child(self.target_section(cx))
+            .child(self.folders_section(cx))
+            .child(self.options_section(cx))
+    }
+
+    fn plan_column(&self, cx: &mut Context<Self>) -> Div {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
+        let column = div()
+            .debug_selector(|| "process-plan".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col();
+        let plan = match &self.plan {
+            None => {
+                let waiting = if self.dates_ready {
+                    Text::PlanningNow
+                } else {
+                    Text::ReadingDates
+                };
+                return column.child(
+                    div()
+                        .p_3()
+                        .text_color(palette.text_muted)
+                        .child(waiting.get(language)),
+                );
+            }
+            Some(Err(PlanError::NoTarget)) => {
+                return column.child(
+                    div()
+                        .p_3()
+                        .text_color(palette.warning)
+                        .child(Text::ChooseTargetPlan.get(language)),
+                );
+            }
+            Some(Ok(plan)) => plan,
+        };
+        let rows = cx.processor(move |this: &mut Self, range, _window, _cx| {
+            this.preview_rows(range, language, palette)
+        });
+        let problems = [
+            (
+                "process-skipped",
+                "skip",
+                Text::SkippedHeading,
+                &plan.skipped,
+            ),
+            (
+                "process-sidecar-problems",
+                "sidecar-problem",
+                Text::SidecarProblemsHeading,
+                &plan.sidecar_problems,
+            ),
+        ];
+        column
+            .child(uniform_list("process-ops", self.preview.rows.len(), rows).flex_1())
+            .children(
+                problems
+                    .into_iter()
+                    .filter(|(_, _, _, entries)| !entries.is_empty())
+                    .map(|(id, row_id, heading, entries)| {
+                        let rows = problem_rows(row_id, entries, &self.root, language, palette);
+                        problem_section(id, heading, entries.len(), rows, language, palette)
+                    }),
             )
+    }
+}
+
+fn section(label: &'static str, palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .child(div().px_2().text_color(palette.text_muted).child(label))
+}
+
+fn choice(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    chosen: bool,
+    label: &'static str,
+) -> Stateful<Div> {
+    menu_row(palette, id, chosen)
+        .child(check_column(chosen))
+        .child(div().flex_1().min_w_0().child(label))
+}
+
+fn strategy_name(strategy: Strategy, language: Language) -> &'static str {
+    match strategy {
+        Strategy::Copy => Text::Copy,
+        Strategy::Move => Text::Move,
+        Strategy::OrganizeInPlace => Text::OrganizeInPlace,
+    }
+    .get(language)
+}
+
+fn plan_action(plan: &OperationPlan, language: Language) -> Option<String> {
+    let named = |template: Text, count: usize| {
+        fill(
+            template.get(language),
+            &[
+                ("count", &count.to_string()),
+                (
+                    "file",
+                    plural(count, Text::FileOne, Text::FileMany, language),
+                ),
+                (
+                    "sidecar",
+                    plural(count, Text::SidecarOne, Text::SidecarMany, language),
+                ),
+            ],
+        )
+    };
+    match (plan.copy_count(), plan.move_count(), plan.sidecar_count()) {
+        (0, 0, 0) => None,
+        (0, 0, sidecars) => Some(named(Text::RunSidecars, sidecars)),
+        (copied, 0, _) => Some(named(Text::RunCopy, copied)),
+        (0, moved, _) => Some(named(Text::RunMove, moved)),
+        (copied, moved, _) => Some(fill(
+            Text::RunCopyAndMove.get(language),
+            &[
+                ("copied", &copied.to_string()),
+                ("moved", &moved.to_string()),
+            ],
+        )),
     }
 }
 
 fn error_list(
     id: &'static str,
     errors: &[(PathBuf, String)],
+    message_color: Hsla,
     language: Language,
     palette: Palette,
 ) -> Stateful<Div> {
     let mut list = div()
         .id(id)
-        .max_h(px(140.))
+        .max_h(px(ERRORS_MAX_HEIGHT))
         .overflow_y_scroll()
         .flex()
         .flex_col()
@@ -936,8 +1129,14 @@ fn error_list(
                 .flex()
                 .flex_row()
                 .gap_2()
-                .child(div().flex_1().truncate().child(path.display().to_string()))
-                .child(div().text_color(palette.warning).child(message.clone())),
+                .child(path_cell(path.display().to_string()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(message_color)
+                        .child(message.clone()),
+                ),
         );
     }
     if errors.len() > MAX_ERRORS_SHOWN {
@@ -966,58 +1165,68 @@ fn past_word(strategy: Strategy, count: usize, language: Language) -> &'static s
     }
 }
 
-fn counted(template: Text, count: usize, language: Language) -> String {
-    fill(template.get(language), &[("count", &count.to_string())])
+fn counted_by(one: Text, many: Text, count: usize, language: Language) -> Option<String> {
+    let template = plural(count, one, many, language);
+    (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
 }
 
 fn summary_text(plan: &OperationPlan, language: Language) -> String {
-    let mut parts = Vec::new();
-    if plan.copy_count() > 0 {
-        parts.push(counted(Text::ToCopy, plan.copy_count(), language));
-    }
-    if plan.move_count() > 0 {
-        parts.push(counted(Text::ToMove, plan.move_count(), language));
-    }
-    if parts.is_empty() {
-        parts.push(Text::NothingToDo.get(language).to_string());
-    }
-    parts.push(counted(
-        Text::FoldersToCreate,
-        plan.dirs_to_create.len(),
-        language,
-    ));
-    parts.push(counted(
-        Text::RenamedClash,
-        plan.collision_count(),
-        language,
-    ));
-    if plan.sidecar_count() > 0 {
-        parts.push(fill(
-            Text::SidecarsToWrite.get(language),
-            &[
-                ("count", &plan.sidecar_count().to_string()),
-                (
-                    "sidecar",
-                    plural(
-                        plan.sidecar_count(),
-                        Text::SidecarOne,
-                        Text::SidecarMany,
-                        language,
-                    ),
-                ),
-                ("merged", &plan.sidecar_merge_count().to_string()),
-            ],
-        ));
-    }
-    parts.push(counted(Text::SkippedCount, plan.skipped.len(), language));
-    if !plan.sidecar_problems.is_empty() {
-        parts.push(counted(
-            Text::SidecarProblemsCount,
+    let sidecars = plan.sidecar_count();
+    let sidecar_word = plural(sidecars, Text::SidecarOne, Text::SidecarMany, language);
+    let work: Vec<String> = [
+        counted_by(Text::ToCopy, Text::ToCopy, plan.copy_count(), language),
+        counted_by(Text::ToMove, Text::ToMove, plan.move_count(), language),
+        counted_by(
+            Text::FolderToCreateOne,
+            Text::FolderToCreateMany,
+            plan.dirs_to_create.len(),
+            language,
+        ),
+        counted_by(
+            Text::RenamedClashOne,
+            Text::RenamedClashMany,
+            plan.collision_count(),
+            language,
+        ),
+        (sidecars > 0).then(|| {
+            fill(
+                Text::SidecarsToWrite.get(language),
+                &[("count", &sidecars.to_string()), ("sidecar", sidecar_word)],
+            )
+        }),
+        counted_by(
+            Text::SidecarsMerged,
+            Text::SidecarsMerged,
+            plan.sidecar_merge_count(),
+            language,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let problems = [
+        counted_by(
+            Text::SkippedOne,
+            Text::SkippedMany,
+            plan.skipped.len(),
+            language,
+        ),
+        counted_by(
+            Text::SidecarProblemOne,
+            Text::SidecarProblemMany,
             plan.sidecar_problems.len(),
             language,
-        ));
-    }
-    parts.join(", ")
+        ),
+    ];
+    let nothing = work
+        .is_empty()
+        .then(|| Text::NothingToDo.get(language).to_string());
+    nothing
+        .into_iter()
+        .chain(work)
+        .chain(problems.into_iter().flatten())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn group_label(group: &DestinationGroup, language: Language) -> Option<&'static str> {
@@ -1146,6 +1355,9 @@ fn problem_rows(
                 .child(path_cell(source_label(&entry.source, root)))
                 .child(
                     div()
+                        .debug_selector(|| format!("process-{id}-reason-{ix}"))
+                        .flex_1()
+                        .min_w_0()
                         .text_color(palette.warning)
                         .child(skip_text(&entry.reason)),
                 ),
@@ -1171,7 +1383,7 @@ fn problem_section(
     div()
         .id(id)
         .debug_selector(|| id.to_string())
-        .max_h(px(160.))
+        .max_h(px(PROBLEMS_MAX_HEIGHT))
         .overflow_y_scroll()
         .border_t_1()
         .border_color(palette.divider)
@@ -1190,67 +1402,6 @@ impl Render for ProcessPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
-        let controls = self.controls(cx);
-        let run_section = self.run_section(cx);
-        let body = match &self.plan {
-            None => div()
-                .p_3()
-                .text_color(palette.text_muted)
-                .child(if self.dates_ready {
-                    Text::PlanningNow.get(language)
-                } else {
-                    Text::ReadingDates.get(language)
-                })
-                .into_any_element(),
-            Some(Err(PlanError::NoTarget)) => div()
-                .p_3()
-                .text_color(palette.warning)
-                .child(Text::ChooseTargetPlan.get(language))
-                .into_any_element(),
-            Some(Ok(plan)) => {
-                let rows = cx.processor(move |this: &mut Self, range, _window, _cx| {
-                    this.preview_rows(range, language, palette)
-                });
-                let skipped = problem_rows("skip", &plan.skipped, &self.root, language, palette);
-                let sidecar_problems = problem_rows(
-                    "sidecar-problem",
-                    &plan.sidecar_problems,
-                    &self.root,
-                    language,
-                    palette,
-                );
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().px_3().py_2().child(summary_text(plan, language)))
-                    .child(uniform_list("process-ops", self.preview.rows.len(), rows).flex_1())
-                    .when(!plan.skipped.is_empty(), |col| {
-                        col.child(problem_section(
-                            "process-skipped",
-                            Text::SkippedHeading,
-                            plan.skipped.len(),
-                            skipped,
-                            language,
-                            palette,
-                        ))
-                    })
-                    .when(!plan.sidecar_problems.is_empty(), |col| {
-                        col.child(problem_section(
-                            "process-sidecar-problems",
-                            Text::SidecarProblemsHeading,
-                            plan.sidecar_problems.len(),
-                            sidecar_problems,
-                            language,
-                            palette,
-                        ))
-                    })
-                    .into_any_element()
-            }
-        };
-        let kept = self.items.len();
-        let rejected = self.rejected_count();
         div()
             .id("process-panel")
             .key_context(KEY_CONTEXT)
@@ -1263,46 +1414,37 @@ impl Render for ProcessPanel {
             .occlude()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
             .bg(palette.root_bg)
             .text_color(palette.text)
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_none()
                     .items_center()
-                    .gap_3()
+                    .justify_between()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(palette.divider)
                     .child(div().text_lg().child(Text::ProcessTitle.get(language)))
-                    .child(div().flex_1().text_color(palette.text_muted).child(fill(
-                        Text::ProcessSummary.get(language),
-                        &[
-                            ("kept", &kept.to_string()),
-                            (
-                                "kept_file",
-                                plural(kept, Text::FileOne, Text::FileMany, language),
-                            ),
-                            ("rejected", &rejected.to_string()),
-                            (
-                                "rejected_file",
-                                plural(rejected, Text::FileOne, Text::FileMany, language),
-                            ),
-                        ],
-                    )))
                     .child(
                         button(palette, "process-close", false)
+                            .debug_selector(|| "process-close".into())
                             .child(Text::CloseEsc.get(language))
                             .on_click(
                                 cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
                             ),
                     ),
             )
-            .child(controls)
-            .child(run_section)
-            .when_some(self.notice.clone(), |col, notice| {
-                col.child(div().text_color(palette.warning).child(notice))
-            })
-            .child(div().border_t_1().border_color(palette.divider))
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.settings_column(cx))
+                    .child(self.plan_column(cx)),
+            )
+            .child(self.footer(cx))
     }
 }

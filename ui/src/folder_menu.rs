@@ -7,7 +7,7 @@ use gpui::{
 use sortie_core::db::{self, recent::recent_folders};
 
 use crate::actions::{ConfirmFolderChoice, NextFolderChoice, PreviousFolderChoice};
-use crate::controls::{key_hint, menu_row, popup};
+use crate::controls::{check_column, key_hint, menu_row, popup};
 use crate::i18n::{Language, Text};
 use crate::theme::Palette;
 
@@ -169,13 +169,6 @@ pub fn folder_name(folder: &Path) -> String {
         .unwrap_or(folder.as_os_str())
         .to_string_lossy()
         .into_owned()
-}
-
-fn check_column(checked: bool) -> Div {
-    div()
-        .w(px(16.))
-        .flex_none()
-        .when(checked, |column| column.child("✓"))
 }
 
 fn load_recent(db_path: Option<&Path>, current: Option<&Path>) -> Vec<PathBuf> {

@@ -19,6 +19,7 @@ mod grid_header;
 mod layout;
 mod overlays;
 mod process;
+mod process_layout;
 mod process_preview;
 mod ratings;
 mod redesign;
