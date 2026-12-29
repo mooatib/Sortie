@@ -62,6 +62,25 @@ This app moves and renames users' files. A bug here loses data.
 - Drive the UI through actions and keybindings rather than ad hoc handlers where possible.
 - No UI component library: components are built on plain GPUI. Before hand-building one, look at how zed's own crates (e.g. `../vendor/zed/crates/ui`) build a similar component and follow that pattern. Do not depend on zed's `ui` crate without discussing it.
 
+## UI style
+
+The design system is the code: `ui/src/theme.rs` (colours) and `ui/src/controls.rs` (controls). There is no separate reference page.
+
+- **Colours:** read them from `Palette`, never from a literal. Reuse a role before adding one; a new text role needs contrast tests in both modes.
+  - Text: `text` for content, `text_muted` for labels, hints and secondary details, `text_hover` only for hovered text, `placeholder` only in empty inputs.
+  - Surfaces: `root_bg` for the window and full screens, `well_bg` behind photos and in inputs, `dropdown_bg` for popups, `overlay_bg` for notes on top of a photo.
+  - State: `selection` for selected or active, `cursor` for the current row in the list, `accent` for focus.
+  - Meaning: `warning` when something needs attention, `error` for a failure, `decision_*`, `rating` and `label_*` only for those marks.
+  - Never show a state by colour alone. Pair it with text, a symbol or a tooltip.
+- **Controls:** use `button`, `primary_button`, `popup`, `menu_row`, `key_hint` and `hint`. When the same styling is needed a second time, move it to `controls.rs`.
+  - At most one `primary_button` per screen, for its main next step, and only while that step is available. Otherwise use `button`.
+  - Pass the active or highlighted state to the control. Do not override its background.
+  - Unavailable buttons stay visible at 0.4 opacity, and their handler does nothing.
+  - Popups that cover clickable content call `.occlude()`.
+- **Text size:** `text_sm` by default, `text_xs` for key hints, captions and tile names, `text_base` for the file name in the side panel, `text_lg` for screen titles, `text_xl` only for the welcome title.
+- **Spacing:** use GPUI's scale. `gap_1` inside a group, `gap_2` between controls, `gap_3` or `gap_4` between groups, `p_3` around panels and screens. Use `px(...)` only for fixed sizes, and name the value as a constant.
+- **Long text:** file names, paths and tags can be long. In a flex row, put them in a child with `.min_w_0()` that truncates or wraps.
+
 ## Definition of done
 
 Before saying a task is finished, run and pass all of these, and report any that fail:
@@ -98,5 +117,6 @@ The maintainer is learning Rust through this project. When you write non-trivial
 - Rejected files: moved to a `_rejected` folder, not the OS trash (decided 2026-11-29).
 - Cross-device moves: copy, verify, then send the original to the OS trash (decided 2026-11-29).
 - UI component library: none (decided 2026-11-29). Plain GPUI.
+- Design system: kept in code, with the rules under "UI style" (decided 2026-12-29).
 - Target platforms for v1: Windows, macOS and Linux (decided 2026-11-29).
 - Implementation order: see `docs/implementation-plan.md`.
