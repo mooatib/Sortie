@@ -1,3 +1,6 @@
+use std::path::Path;
+use std::sync::Arc;
+
 use gpui::{ClickEvent, Context, Div, Entity, Stateful, div, prelude::*, px};
 use sortie_core::format::{format_capture_time, format_size, format_timestamp};
 use sortie_core::{Metadata, Row, SelectionSummary};
@@ -29,6 +32,7 @@ pub fn render(
         )
     };
     let head = div()
+        .debug_selector(|| "panel-head".into())
         .flex()
         .flex_col()
         .flex_none()
@@ -37,7 +41,7 @@ pub fn render(
         .child(div().text_base().child(title))
         .child(tag_input.clone());
     let body = div()
-        .id("file-info")
+        .id(Arc::<Path>::from(row.entry.path.as_path()))
         .debug_selector(|| "file-info".into())
         .flex_1()
         .min_h_0()
@@ -49,7 +53,7 @@ pub fn render(
         .pb_3()
         .child(tag_chips(summary, lang, cx).flex_none())
         .when(single, |body| {
-            body.children(photo_lines(info).map(|line| div().child(line)))
+            body.children(info.map(|meta| photo_lines(meta).flex_none()))
                 .child(
                     div()
                         .text_color(palette.text_muted)
@@ -73,26 +77,38 @@ pub fn render(
         .child(body)
 }
 
-fn photo_lines(info: Option<&Metadata>) -> impl Iterator<Item = String> {
-    let lines = info.map(|meta| {
-        let iso = meta.iso.map(|iso| format!("ISO {iso}"));
-        let settings: Vec<String> = [
-            meta.focal_length.clone(),
-            meta.exposure.clone(),
-            meta.f_number.clone(),
-            iso,
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        [
-            meta.capture_time.as_deref().map(format_capture_time),
-            meta.camera.clone(),
-            meta.lens.clone(),
-            (!settings.is_empty()).then(|| settings.join(" · ")),
-        ]
-    });
-    lines.into_iter().flatten().flatten()
+fn photo_lines(meta: &Metadata) -> Div {
+    let captured = meta.capture_time.as_deref().map(format_capture_time);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(captured.map(|line| div().child(line)))
+        .children(
+            meta.camera
+                .clone()
+                .map(|line| div().debug_selector(|| "camera-name".into()).child(line)),
+        )
+        .children(meta.lens.clone().map(|line| div().child(line)))
+        .children(camera_settings(meta).map(|line| {
+            div()
+                .debug_selector(|| "camera-settings".into())
+                .text_xs()
+                .child(line)
+        }))
+}
+
+fn camera_settings(meta: &Metadata) -> Option<String> {
+    let settings: Vec<String> = [
+        meta.focal_length.clone(),
+        meta.exposure.clone(),
+        meta.f_number.clone(),
+        meta.iso.map(|iso| format!("ISO {iso}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!settings.is_empty()).then(|| settings.join(" · "))
 }
 
 fn size_line(row: &Row, info: Option<&Metadata>) -> String {
@@ -159,6 +175,7 @@ fn info_row(palette: Palette, label: &'static str, value: String) -> Div {
     div()
         .flex()
         .flex_col()
+        .debug_selector(move || format!("info-{label}"))
         .child(div().text_color(palette.text_subtle).child(label))
         .child(value)
 }

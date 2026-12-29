@@ -20,6 +20,7 @@ mod layout;
 mod overlays;
 mod process;
 mod redesign;
+mod right_panel;
 mod selection;
 mod sorting;
 
