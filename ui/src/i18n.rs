@@ -230,8 +230,8 @@ impl Text {
         match self {
             Self::SortBy => pick(language, "Sort by", "Trier par"),
             Self::ViewPhoto => pick(language, "Photo", "Photo"),
-            Self::ThemeLight => pick(language, "Light", "Clair"),
-            Self::ThemeDark => pick(language, "Dark", "Sombre"),
+            Self::ThemeLight => pick(language, "Light theme", "Thème clair"),
+            Self::ThemeDark => pick(language, "Dark theme", "Thème sombre"),
             Self::ProcessButton => pick(language, "Process…", "Traiter…"),
             Self::FileDetails => pick(language, "File details", "Détails du fichier"),
             Self::ZoomFit => pick(language, "Fit", "Ajusté"),
