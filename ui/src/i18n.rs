@@ -40,8 +40,7 @@ fn pick(language: Language, en: &'static str, fr: &'static str) -> &'static str 
 pub enum Text {
     SortBy,
     ViewPhoto,
-    ThemeLight,
-    ThemeDark,
+    SwitchTheme,
     ProcessButton,
     FileDetails,
     ZoomFit,
@@ -230,8 +229,7 @@ impl Text {
         match self {
             Self::SortBy => pick(language, "Sort by", "Trier par"),
             Self::ViewPhoto => pick(language, "Photo", "Photo"),
-            Self::ThemeLight => pick(language, "Light theme", "Thème clair"),
-            Self::ThemeDark => pick(language, "Dark theme", "Thème sombre"),
+            Self::SwitchTheme => pick(language, "Switch theme", "Changer de thème"),
             Self::ProcessButton => pick(language, "Process…", "Traiter…"),
             Self::FileDetails => pick(language, "File details", "Détails du fichier"),
             Self::ZoomFit => pick(language, "Fit", "Ajusté"),
@@ -753,8 +751,7 @@ mod tests {
     const ALL: &[Text] = &[
         Text::SortBy,
         Text::ViewPhoto,
-        Text::ThemeLight,
-        Text::ThemeDark,
+        Text::SwitchTheme,
         Text::ProcessButton,
         Text::FileDetails,
         Text::ZoomFit,

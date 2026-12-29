@@ -5,7 +5,7 @@ use crate::controls::{button, hint, key_hint, primary_button, quiet_button, segm
 use crate::file_list::ViewMode;
 use crate::folder_menu::folder_name;
 use crate::i18n::{Language, Text, fill, plural};
-use crate::theme::{Mode, Palette};
+use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
 const CONTROL_HEIGHT: f32 = 40.0;
@@ -273,12 +273,8 @@ fn theme_icon(palette: Palette) -> Div {
 fn theme_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
     let palette = Palette::current(cx);
     let language = Language::current(cx);
-    let text = match Mode::current(cx) {
-        Mode::Light => Text::ThemeDark,
-        Mode::Dark => Text::ThemeLight,
-    };
     option_button(palette, "toggle-theme")
-        .tooltip(hint(text.get(language)))
+        .tooltip(hint(Text::SwitchTheme.get(language)))
         .child(theme_icon(palette))
         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.toggle_theme(cx);
