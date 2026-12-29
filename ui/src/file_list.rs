@@ -316,9 +316,9 @@ impl FileListView {
             return;
         }
         let before = self.selected_path();
-        let position = self.selected_position();
+        let position = self.selected_position().unwrap_or(0);
         self.filter = filter;
-        self.refresh_visible(position);
+        self.refresh_visible(Some(position));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
