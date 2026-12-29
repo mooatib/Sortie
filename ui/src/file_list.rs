@@ -108,7 +108,7 @@ pub struct FileListView {
     key: SortKey,
     order: SortOrder,
     sort_generation: u64,
-    scroll: UniformListScrollHandle,
+    pub(crate) scroll: UniformListScrollHandle,
     mode: ViewMode,
     pub(crate) grid_scroll: UniformListScrollHandle,
     pub(crate) columns: usize,
@@ -319,8 +319,9 @@ impl FileListView {
         let position = self.selected_position().unwrap_or(0);
         self.filter = filter;
         self.refresh_visible(Some(position));
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        if let Some(position) = self.selected_position() {
+            self.scroll_to_position(position);
+        }
         self.notify_selection(before, cx);
         cx.notify();
     }
@@ -729,6 +730,7 @@ impl FileListView {
                 let badges = RowBadges::of(row);
                 let item = div()
                     .id(position)
+                    .debug_selector(|| format!("row-{}", row.entry.name_lossy()))
                     .flex()
                     .flex_row()
                     .w_full()
@@ -875,6 +877,7 @@ impl FileListView {
             });
         div()
             .id(position)
+            .debug_selector(|| format!("tile-{}", entry.name_lossy()))
             .w(px(size))
             .flex_none()
             .cursor_pointer()
