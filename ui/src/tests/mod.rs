@@ -22,6 +22,7 @@ mod process;
 mod redesign;
 mod selection;
 mod sorting;
+mod startup;
 
 pub(crate) struct Fixture {
     _dir: TempDir,

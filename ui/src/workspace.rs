@@ -49,6 +49,7 @@ pub struct SortieWindow {
     notice: Option<String>,
     picker_open: bool,
     db_path: Option<PathBuf>,
+    database_starting: bool,
     flush_scheduled: bool,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
@@ -94,29 +95,16 @@ impl SortieWindow {
 
         if let Some(path) = db_path.clone() {
             cx.spawn(async move |this, cx| {
+                let database = path.clone();
                 let lock = cx
-                    .background_spawn(async move {
-                        match InstanceLock::try_acquire(&path) {
-                            Ok(Some(lock)) => {
-                                let recovered = db::open(&path)
-                                    .map_err(|err| err.to_string())
-                                    .and_then(|conn| {
-                                        recover_interrupted(&conn).map_err(|err| err.to_string())
-                                    });
-                                if let Err(message) = recovered {
-                                    eprintln!("could not recover interrupted runs: {message}");
-                                }
-                                Some(lock)
-                            }
-                            Ok(None) => None,
-                            Err(err) => {
-                                eprintln!("could not take the instance lock: {err}");
-                                None
-                            }
-                        }
-                    })
+                    .background_spawn(async move { prepare_database(&database) })
                     .await;
-                let _ = this.update(cx, |this, _cx| this._instance_lock = lock);
+                let holds_lock = lock.is_some();
+                let started = this.update(cx, |this, cx| this.finish_startup(lock, cx));
+                if holds_lock && started.is_ok() {
+                    cx.background_spawn(async move { recover_database(&path) })
+                        .await;
+                }
             })
             .detach();
         }
@@ -157,6 +145,7 @@ impl SortieWindow {
             error_count: 0,
             skipped_symlinks: 0,
             notice,
+            database_starting: db_path.is_some(),
             db_path,
             flush_scheduled: false,
             picker_open: false,
@@ -487,7 +476,21 @@ impl SortieWindow {
         self.scan(folder, cx);
     }
 
+    fn finish_startup(&mut self, lock: Option<InstanceLock>, cx: &mut Context<Self>) {
+        self._instance_lock = lock;
+        self.database_starting = false;
+        if let Some(folder) = self.folder.clone() {
+            self.scan(folder, cx);
+        }
+    }
+
     fn scan(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if self.database_starting {
+            self.folder = Some(folder);
+            self.scanning = true;
+            cx.notify();
+            return;
+        }
         self.scan_cancel.cancel();
         self.scan_cancel = CancelFlag::new();
         let cancel = self.scan_cancel.clone();
@@ -701,6 +704,26 @@ struct ScanOutcome {
 }
 
 type SaveResult = Result<(), (Vec<Change>, String)>;
+
+fn prepare_database(db_path: &std::path::Path) -> Option<InstanceLock> {
+    let lock = InstanceLock::try_acquire(db_path).unwrap_or_else(|err| {
+        eprintln!("could not take the instance lock: {err}");
+        None
+    });
+    if let Err(err) = db::open(db_path) {
+        eprintln!("could not open the database: {err}");
+    }
+    lock
+}
+
+fn recover_database(db_path: &std::path::Path) {
+    let recovered = db::open(db_path)
+        .map_err(|err| err.to_string())
+        .and_then(|conn| recover_interrupted(&conn).map_err(|err| err.to_string()));
+    if let Err(message) = recovered {
+        eprintln!("could not recover interrupted runs: {message}");
+    }
+}
 
 fn save_changes(
     db_path: &std::path::Path,
