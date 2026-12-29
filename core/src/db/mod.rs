@@ -6,8 +6,13 @@ pub mod store;
 pub mod writer;
 
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const WAL_RETRY_PAUSE: Duration = Duration::from_millis(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -42,10 +47,25 @@ pub fn open_in_memory() -> Result<Connection, DbError> {
 }
 
 fn configure(conn: &Connection) -> Result<(), DbError> {
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    enable_wal(conn)?;
     Ok(())
+}
+
+fn enable_wal(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(err)
+                if err.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(WAL_RETRY_PAUSE);
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -72,5 +92,48 @@ mod tests {
             .expect("mode");
         assert_eq!(mode, "wal");
         assert!(path.exists());
+    }
+
+    #[test]
+    fn opening_waits_for_a_writer_that_holds_the_database_before_wal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sortie.db");
+        let writer = Connection::open(&path).expect("writer");
+        writer
+            .execute_batch("BEGIN IMMEDIATE; CREATE TABLE held (x);")
+            .expect("hold the write lock");
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            writer.execute_batch("COMMIT").expect("commit");
+        });
+        let opened = open(&path).map(drop).map_err(|err| err.to_string());
+        release.join().expect("writer thread");
+        assert_eq!(opened, Ok(()));
+    }
+
+    #[test]
+    fn concurrent_first_opens_of_a_fresh_database_all_succeed() {
+        const ROUNDS: usize = 50;
+        const OPENERS: usize = 16;
+        let dir = tempfile::tempdir().expect("tempdir");
+        for round in 0..ROUNDS {
+            let path = dir.path().join(round.to_string()).join("sortie.db");
+            let barrier = std::sync::Barrier::new(OPENERS);
+            let failures: Vec<String> = std::thread::scope(|scope| {
+                let openers: Vec<_> = (0..OPENERS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            open(&path).map(drop).map_err(|err| err.to_string())
+                        })
+                    })
+                    .collect();
+                openers
+                    .into_iter()
+                    .filter_map(|opener| opener.join().expect("opener").err())
+                    .collect()
+            });
+            assert_eq!(failures, Vec::<String>::new(), "round {round}");
+        }
     }
 }

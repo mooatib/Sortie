@@ -20,9 +20,12 @@ mod layout;
 mod overlays;
 mod process;
 mod process_preview;
+mod ratings;
 mod redesign;
+mod right_panel;
 mod selection;
 mod sorting;
+mod startup;
 
 pub(crate) struct Fixture {
     _dir: TempDir,

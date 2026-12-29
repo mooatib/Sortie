@@ -5,6 +5,7 @@ pub mod file_entry;
 pub mod filter;
 pub mod format;
 pub mod hash;
+mod history;
 pub mod journal;
 pub mod metadata;
 pub mod plan;

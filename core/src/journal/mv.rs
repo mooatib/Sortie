@@ -2,6 +2,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use rustix::io::Errno;
+
 use super::Trash;
 use super::copy::{CopyError, copy_file, fingerprint};
 use crate::hash::QuickHash;
@@ -39,7 +44,41 @@ pub fn move_file(
     move_with(source, destination, trash, &rename_without_replacing)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    rename_exclusively(from, to, &rename_with_no_replace_flag)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    rename_by_linking(from, to)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn rename_with_no_replace_flag(from: &Path, to: &Path) -> io::Result<()> {
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn rename_exclusively(
+    from: &Path,
+    to: &Path,
+    flagged_rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match flagged_rename(from, to) {
+        Err(err) if rejects_no_replace_flag(&err) => rename_by_linking(from, to),
+        outcome => outcome,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rejects_no_replace_flag(err: &io::Error) -> bool {
+    Errno::from_io_error(err).is_some_and(|errno| {
+        [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&errno)
+    })
+}
+
+fn rename_by_linking(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => fs::remove_file(from).inspect_err(|_| {
             let _ = fs::remove_file(to);

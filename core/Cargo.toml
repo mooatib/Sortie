@@ -21,7 +21,7 @@ thiserror.workspace = true
 trash.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["process", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
 
 [dev-dependencies]
 tempfile.workspace = true
