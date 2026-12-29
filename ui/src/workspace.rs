@@ -95,10 +95,16 @@ impl SortieWindow {
 
         if let Some(path) = db_path.clone() {
             cx.spawn(async move |this, cx| {
+                let database = path.clone();
                 let lock = cx
-                    .background_spawn(async move { prepare_database(&path) })
+                    .background_spawn(async move { prepare_database(&database) })
                     .await;
-                let _ = this.update(cx, |this, cx| this.finish_startup(lock, cx));
+                let holds_lock = lock.is_some();
+                let started = this.update(cx, |this, cx| this.finish_startup(lock, cx));
+                if holds_lock && started.is_ok() {
+                    cx.background_spawn(async move { recover_database(&path) })
+                        .await;
+                }
             })
             .detach();
         }
@@ -704,17 +710,19 @@ fn prepare_database(db_path: &std::path::Path) -> Option<InstanceLock> {
         eprintln!("could not take the instance lock: {err}");
         None
     });
-    match db::open(db_path) {
-        Ok(conn) => {
-            if lock.is_some()
-                && let Err(err) = recover_interrupted(&conn)
-            {
-                eprintln!("could not recover interrupted runs: {err}");
-            }
-        }
-        Err(err) => eprintln!("could not open the database: {err}"),
+    if let Err(err) = db::open(db_path) {
+        eprintln!("could not open the database: {err}");
     }
     lock
+}
+
+fn recover_database(db_path: &std::path::Path) {
+    let recovered = db::open(db_path)
+        .map_err(|err| err.to_string())
+        .and_then(|conn| recover_interrupted(&conn).map_err(|err| err.to_string()));
+    if let Err(message) = recovered {
+        eprintln!("could not recover interrupted runs: {message}");
+    }
 }
 
 fn save_changes(
