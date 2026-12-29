@@ -21,6 +21,7 @@ mod overlays;
 mod process;
 mod ratings;
 mod redesign;
+mod right_panel;
 mod selection;
 mod sorting;
 mod startup;
