@@ -109,3 +109,47 @@ fn settings_do_not_change_while_a_run_is_in_progress(cx: &mut TestAppContext) {
     settle(vcx);
     assert_eq!(label(&view, vcx, Language::En), "Copy 2 files");
 }
+
+fn needs_target(view: &Entity<SortieWindow>, vcx: &mut VisualTestContext) -> bool {
+    view.read_with(vcx, |this, cx| {
+        this.process
+            .as_ref()
+            .expect("panel is open")
+            .read(cx)
+            .needs_target()
+    })
+}
+
+#[gpui::test]
+fn a_target_is_asked_for_only_when_the_plan_needs_one(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    vcx.simulate_keystrokes("x secondary-e");
+    settle(vcx);
+    assert_eq!(label(&view, vcx, Language::En), "Move 1 file");
+    assert!(!needs_target(&view, vcx));
+
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    vcx.simulate_keystrokes("p secondary-e");
+    settle(vcx);
+    assert!(needs_target(&view, vcx));
+    choose_target(vcx, &fx);
+    assert!(!needs_target(&view, vcx));
+}
+
+#[gpui::test]
+fn a_long_problem_leaves_room_for_the_file_name(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    fs::write(fx.photos.join("a.xmp"), b"<broken").expect("write broken sidecar");
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_keystrokes("3 secondary-e");
+    settle(vcx);
+    choose_target(vcx, &fx);
+    vcx.simulate_resize(size(px(500.), px(700.)));
+    settle(vcx);
+    let list = bounds(vcx, "process-sidecar-problems");
+    let reason = bounds(vcx, "process-sidecar-problem-reason-0");
+    assert!(reason.right() <= list.right());
+    assert!(reason.left() > list.left() + px(50.));
+}

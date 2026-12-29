@@ -621,8 +621,8 @@ impl ProcessPanel {
         }
     }
 
-    fn needs_target(&self) -> bool {
-        self.settings.strategy != Strategy::OrganizeInPlace && self.settings.target.is_none()
+    pub(crate) fn needs_target(&self) -> bool {
+        matches!(self.plan, Some(Err(PlanError::NoTarget)))
     }
 
     fn action_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -1355,6 +1355,9 @@ fn problem_rows(
                 .child(path_cell(source_label(&entry.source, root)))
                 .child(
                     div()
+                        .debug_selector(|| format!("process-{id}-reason-{ix}"))
+                        .flex_1()
+                        .min_w_0()
                         .text_color(palette.warning)
                         .child(skip_text(&entry.reason)),
                 ),
