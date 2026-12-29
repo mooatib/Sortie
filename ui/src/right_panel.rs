@@ -53,7 +53,7 @@ pub fn render(
         .pb_3()
         .child(tag_chips(summary, lang, cx).flex_none())
         .when(single, |body| {
-            body.children(info.map(|meta| photo_lines(meta).flex_none()))
+            body.children(info.and_then(photo_lines).map(|lines| lines.flex_none()))
                 .child(
                     div()
                         .text_color(palette.text_muted)
@@ -77,9 +77,12 @@ pub fn render(
         .child(body)
 }
 
-fn photo_lines(meta: &Metadata) -> Div {
+fn photo_lines(meta: &Metadata) -> Option<Div> {
     let captured = meta.capture_time.as_deref().map(format_capture_time);
-    div()
+    let settings = camera_settings(meta);
+    let empty =
+        captured.is_none() && meta.camera.is_none() && meta.lens.is_none() && settings.is_none();
+    let lines = div()
         .flex()
         .flex_col()
         .gap_2()
@@ -90,12 +93,13 @@ fn photo_lines(meta: &Metadata) -> Div {
                 .map(|line| div().debug_selector(|| "camera-name".into()).child(line)),
         )
         .children(meta.lens.clone().map(|line| div().child(line)))
-        .children(camera_settings(meta).map(|line| {
+        .children(settings.map(|line| {
             div()
                 .debug_selector(|| "camera-settings".into())
                 .text_xs()
                 .child(line)
-        }))
+        }));
+    (!empty).then_some(lines)
 }
 
 fn camera_settings(meta: &Metadata) -> Option<String> {
