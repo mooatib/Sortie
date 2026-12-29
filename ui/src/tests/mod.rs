@@ -19,6 +19,7 @@ mod grid_header;
 mod layout;
 mod overlays;
 mod process;
+mod ratings;
 mod redesign;
 mod selection;
 mod sorting;

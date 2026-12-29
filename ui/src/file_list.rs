@@ -220,7 +220,8 @@ impl FileListView {
         &self.filter
     }
 
-    pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+    pub fn set_session(&mut self, mut session: Session, cx: &mut Context<Self>) {
+        session.inherit_history(&mut self.session);
         self.prune_disk_cache(cx);
         self.sort_generation += 1;
         let before = self.selected_path();
