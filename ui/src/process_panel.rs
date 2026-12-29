@@ -9,9 +9,10 @@ use gpui::{
 };
 use sortie_core::db;
 use sortie_core::{
-    CancelFlag, CivilDate, FolderPattern, Journal, OpKind, OperationPlan, OutputSettings,
-    PatternInput, PlanError, PlanItem, PlannedOp, Progress, RunReport, SkipReason, Skipped,
-    Strategy, Trash, UndoReport, build_plan, execute, read_metadata, sweep_backups, undo_run,
+    Anchor, CancelFlag, CivilDate, DestinationGroup, FolderPattern, Journal, OpKind, OperationPlan,
+    OutputSettings, PatternInput, PlanError, PlanItem, PlanPreview, PlannedOp, PreviewRow,
+    Progress, RunReport, SkipReason, Skipped, Strategy, Trash, UndoReport, build_plan, execute,
+    path_within, read_metadata, sweep_backups, undo_run,
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
@@ -124,6 +125,7 @@ pub struct ProcessPanel {
     preset: usize,
     picker_open: bool,
     plan: Option<Result<OperationPlan, PlanError>>,
+    preview: PlanPreview,
     generation: u64,
     notice: Option<String>,
     db_path: Option<PathBuf>,
@@ -163,6 +165,7 @@ impl ProcessPanel {
             preset: 0,
             picker_open: false,
             plan: None,
+            preview: PlanPreview::default(),
             generation: 0,
             notice: None,
             db_path,
@@ -241,12 +244,24 @@ impl ProcessPanel {
         let root = self.root.clone();
         let settings = self.settings.clone();
         cx.spawn(async move |this, cx| {
-            let plan = cx
-                .background_spawn(async move { build_plan(&items, &rejects, &root, &settings) })
+            let (plan, preview) = cx
+                .background_spawn(async move {
+                    let plan = build_plan(&items, &rejects, &root, &settings);
+                    let target = match settings.strategy {
+                        Strategy::Copy | Strategy::Move => settings.target.as_deref(),
+                        Strategy::OrganizeInPlace => None,
+                    };
+                    let preview = plan
+                        .as_ref()
+                        .map(|plan| PlanPreview::new(&plan.operations, &root, target))
+                        .unwrap_or_default();
+                    (plan, preview)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if generation == this.generation {
                     this.plan = Some(plan);
+                    this.preview = preview;
                     cx.notify();
                 }
             });
@@ -536,17 +551,54 @@ impl ProcessPanel {
         cx.emit(CloseRequested);
     }
 
-    fn op_rows(
+    fn preview_rows(
         &self,
         range: Range<usize>,
-        plan: &OperationPlan,
         language: Language,
         palette: Palette,
     ) -> Vec<Stateful<Div>> {
+        let Some(Ok(plan)) = &self.plan else {
+            return Vec::new();
+        };
         range
-            .filter_map(|ix| {
-                let op = plan.operations.get(ix)?;
-                Some(op_row(ix, op, language, palette))
+            .filter_map(|ix| match *self.preview.rows.get(ix)? {
+                PreviewRow::Group(group) => {
+                    let group = self.preview.groups.get(group)?;
+                    Some(group_row(ix, group, language, palette))
+                }
+                PreviewRow::Operation(index) => {
+                    let op = plan.operations.get(index)?;
+                    Some(op_row(ix, op, &self.root, language, palette))
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preview_lines(&self, language: Language) -> Vec<String> {
+        let Some(Ok(plan)) = &self.plan else {
+            return Vec::new();
+        };
+        self.preview
+            .rows
+            .iter()
+            .filter_map(|row| match *row {
+                PreviewRow::Group(group) => {
+                    let group = self.preview.groups.get(group)?;
+                    Some(format!(
+                        "{} ({})",
+                        group_heading(group, language),
+                        group_count(group, language)
+                    ))
+                }
+                PreviewRow::Operation(index) => {
+                    let op = plan.operations.get(index)?;
+                    Some(format!(
+                        "{} -> {}",
+                        source_label(&op.source, &self.root),
+                        destination_name(op)
+                    ))
+                }
             })
             .collect()
     }
@@ -960,14 +1012,54 @@ fn summary_text(plan: &OperationPlan, language: Language) -> String {
     parts.join(", ")
 }
 
-fn op_row(ix: usize, op: &PlannedOp, language: Language, palette: Palette) -> Stateful<Div> {
-    let kind = match op.kind {
-        OpKind::Copy => Text::Copy,
-        OpKind::Move => Text::Move,
-    }
-    .get(language);
+fn group_heading(group: &DestinationGroup, language: Language) -> String {
+    let at_root = group.folder.as_os_str().is_empty();
+    let template = match group.anchor {
+        Anchor::Source if at_root => return Text::SourceFolderRoot.get(language).to_string(),
+        Anchor::Target if at_root => return Text::TargetFolderRoot.get(language).to_string(),
+        Anchor::Source => Text::InSourceFolder,
+        Anchor::Target => Text::InTargetFolder,
+        Anchor::Outside => return group.folder.display().to_string(),
+    };
+    fill(
+        template.get(language),
+        &[("path", &group.folder.display().to_string())],
+    )
+}
+
+fn group_count(group: &DestinationGroup, language: Language) -> String {
+    let count = group.operations.len();
+    format!(
+        "{count} {}",
+        plural(count, Text::FileOne, Text::FileMany, language)
+    )
+}
+
+fn source_label(source: &Path, root: &Path) -> String {
+    path_within(source, root).display().to_string()
+}
+
+fn destination_name(op: &PlannedOp) -> String {
+    op.destination
+        .file_name()
+        .map_or(op.destination.as_path(), Path::new)
+        .display()
+        .to_string()
+}
+
+fn path_cell(text: String) -> Div {
     div()
-        .id(("op", ix))
+        .flex_1()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .child(text)
+}
+
+fn preview_row(ix: usize) -> Stateful<Div> {
+    div()
+        .id(("preview-row", ix))
+        .debug_selector(|| format!("process-row-{ix}"))
         .flex()
         .flex_row()
         .items_center()
@@ -976,25 +1068,47 @@ fn op_row(ix: usize, op: &PlannedOp, language: Language, palette: Palette) -> St
         .h(px(ROW_HEIGHT))
         .px_2()
         .text_sm()
+}
+
+fn group_row(
+    ix: usize,
+    group: &DestinationGroup,
+    language: Language,
+    palette: Palette,
+) -> Stateful<Div> {
+    preview_row(ix)
+        .border_b_1()
+        .border_color(palette.divider)
+        .child(path_cell(group_heading(group, language)))
+        .child(
+            div()
+                .text_color(palette.text_subtle)
+                .child(group_count(group, language)),
+        )
+}
+
+fn op_row(
+    ix: usize,
+    op: &PlannedOp,
+    root: &Path,
+    language: Language,
+    palette: Palette,
+) -> Stateful<Div> {
+    let kind = match op.kind {
+        OpKind::Copy => Text::Copy,
+        OpKind::Move => Text::Move,
+    }
+    .get(language);
+    preview_row(ix)
         .child(
             div()
                 .w(px(40.))
                 .text_color(palette.operation_label)
                 .child(kind),
         )
-        .child(
-            div()
-                .flex_1()
-                .truncate()
-                .child(op.source.display().to_string()),
-        )
+        .child(path_cell(source_label(&op.source, root)))
         .child(div().text_color(palette.text_subtle).child("->"))
-        .child(
-            div()
-                .flex_1()
-                .truncate()
-                .child(op.destination.display().to_string()),
-        )
+        .child(path_cell(destination_name(op)))
         .child(
             div()
                 .w(px(80.))
@@ -1010,6 +1124,7 @@ fn op_row(ix: usize, op: &PlannedOp, language: Language, palette: Palette) -> St
 fn problem_rows(
     id: &'static str,
     entries: &[Skipped],
+    root: &Path,
     language: Language,
     palette: Palette,
 ) -> Div {
@@ -1021,12 +1136,7 @@ fn problem_rows(
                 .flex()
                 .flex_row()
                 .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .child(entry.source.display().to_string()),
-                )
+                .child(path_cell(source_label(&entry.source, root)))
                 .child(
                     div()
                         .text_color(palette.warning)
@@ -1107,20 +1217,24 @@ impl Render for ProcessPanel {
                 .child(Text::ChooseTargetPlan.get(language))
                 .into_any_element(),
             Some(Ok(plan)) => {
-                let rows_plan = plan.clone();
                 let rows = cx.processor(move |this: &mut Self, range, _window, _cx| {
-                    this.op_rows(range, &rows_plan, language, palette)
+                    this.preview_rows(range, language, palette)
                 });
-                let skipped = problem_rows("skip", &plan.skipped, language, palette);
-                let sidecar_problems =
-                    problem_rows("sidecar-problem", &plan.sidecar_problems, language, palette);
+                let skipped = problem_rows("skip", &plan.skipped, &self.root, language, palette);
+                let sidecar_problems = problem_rows(
+                    "sidecar-problem",
+                    &plan.sidecar_problems,
+                    &self.root,
+                    language,
+                    palette,
+                );
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .child(div().px_3().py_2().child(summary_text(plan, language)))
-                    .child(uniform_list("process-ops", plan.operations.len(), rows).flex_1())
+                    .child(uniform_list("process-ops", self.preview.rows.len(), rows).flex_1())
                     .when(!plan.skipped.is_empty(), |col| {
                         col.child(problem_section(
                             "process-skipped",
