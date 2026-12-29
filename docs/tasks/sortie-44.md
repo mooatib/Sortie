@@ -23,13 +23,13 @@ none
 
 ## Safety checklist (see CLAUDE.md)
 
-- [ ] Mutating ops are planned and previewable
-- [ ] Journaled and undoable (undo tests included)
-- [ ] No overwrite, no permanent delete
-- [ ] No I/O on the UI thread
-- [ ] Filesystem tests use `tempfile`, never real user paths
-- [ ] Symlinks, permission errors, vanishing files and non-UTF-8 paths handled (`Path`/`OsStr`)
-- [ ] No `unwrap()`/`expect()` in non-test code
+- [x] Mutating ops are planned and previewable
+- [x] Journaled and undoable (undo tests included)
+- [x] No overwrite, no permanent delete
+- [x] No I/O on the UI thread
+- [x] Filesystem tests use `tempfile`, never real user paths
+- [x] Symlinks, permission errors, vanishing files and non-UTF-8 paths handled (`Path`/`OsStr`)
+- [x] No `unwrap()`/`expect()` in non-test code
 
 ## Done when
 
