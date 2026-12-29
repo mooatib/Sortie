@@ -1,6 +1,6 @@
 use gpui::{
     AnyView, App, Context, Div, ElementId, Hsla, Render, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    prelude::*, px, transparent_black,
 };
 
 use crate::theme::Palette;
@@ -17,6 +17,31 @@ pub fn button(palette: Palette, id: impl Into<ElementId>, active: bool) -> State
 
 pub fn primary_button(palette: Palette, id: impl Into<ElementId>) -> Stateful<Div> {
     shape(id, palette.primary_bg).hover(|b| b.opacity(0.85))
+}
+
+pub fn quiet_button(palette: Palette, id: impl Into<ElementId>) -> Stateful<Div> {
+    shape(id, transparent_black()).hover(|b| b.bg(palette.button_hover))
+}
+
+pub fn segment(palette: Palette, id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    if active {
+        button(palette, id, true)
+    } else {
+        quiet_button(palette, id)
+    }
+}
+
+pub fn segments(palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .gap_0p5()
+        .p_0p5()
+        .rounded_md()
+        .bg(palette.well_bg)
+        .border_1()
+        .border_color(palette.divider)
 }
 
 fn shape(id: impl Into<ElementId>, background: Hsla) -> Stateful<Div> {

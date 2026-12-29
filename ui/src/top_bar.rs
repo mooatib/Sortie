@@ -1,12 +1,20 @@
 use gpui::{ClickEvent, Context, Div, Stateful, deferred, div, prelude::*, px, relative};
 use sortie_core::{Counters, Decision, Filter};
 
-use crate::controls::{button, key_hint, primary_button};
+use crate::controls::{button, hint, key_hint, primary_button, quiet_button, segment, segments};
 use crate::file_list::ViewMode;
 use crate::folder_menu::folder_name;
 use crate::i18n::{Language, Text, fill, plural};
-use crate::theme::{Mode, Palette};
+use crate::theme::Palette;
 use crate::workspace::SortieWindow;
+
+const CONTROL_HEIGHT: f32 = 40.0;
+
+const PROGRESS_BAR_HEIGHT: f32 = 4.0;
+
+const FOLDER_MAX_WIDTH: f32 = 240.0;
+
+const THEME_ICON_SIZE: f32 = 14.0;
 
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
     let palette = Palette::current(cx);
@@ -27,19 +35,43 @@ pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
         .border_color(palette.divider)
         .child(folder_button(view, cx));
     if view.folder().is_none() {
-        return bar
-            .child(div().flex_1())
-            .child(theme_button(cx))
-            .child(help_button(cx));
+        return bar.child(options(cx).ml_auto());
     }
     let decided = counters.kept + counters.rejected > 0;
-    bar.child(progress(counters, &filter, view.scanning(), cx))
-        .child(div().flex_1())
-        .child(filter_button(view.filters_open(), &filter, cx))
-        .child(view_switch(mode, cx))
+    bar.child(
+        cluster()
+            .gap_2()
+            .child(progress(counters, &filter, view.scanning(), cx))
+            .child(filter_button(view.filters_open(), &filter, cx)),
+    )
+    .child(
+        cluster()
+            .ml_auto()
+            .gap_3()
+            .child(view_switch(mode, cx))
+            .child(process_button(decided, cx))
+            .child(separator(Palette::current(cx)))
+            .child(options(cx)),
+    )
+}
+
+fn cluster() -> Div {
+    div().flex().flex_row().flex_none().items_center()
+}
+
+fn separator(palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.))
+        .h(px(CONTROL_HEIGHT / 2.))
+        .bg(palette.divider)
+}
+
+fn options(cx: &mut Context<SortieWindow>) -> Div {
+    cluster()
+        .gap_1()
         .child(theme_button(cx))
         .child(help_button(cx))
-        .child(process_button(decided, cx))
 }
 
 fn process_button(decided: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
@@ -50,6 +82,8 @@ fn process_button(decided: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div
         button(palette, "open-process", false)
     };
     base.debug_selector(|| "open-process".into())
+        .h(px(CONTROL_HEIGHT))
+        .px_4()
         .child(Text::ProcessButton.get(Language::current(cx)))
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.show_process(window, cx);
@@ -65,7 +99,9 @@ fn folder_button(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
     let menu = view.folder_menu().cloned();
     let trigger = button(palette, "folder-menu-button", menu.is_some())
         .debug_selector(|| "folder-menu-button".into())
-        .max_w(px(220.))
+        .h(px(CONTROL_HEIGHT))
+        .px_3()
+        .max_w(px(FOLDER_MAX_WIDTH))
         .child(div().min_w_0().truncate().child(label))
         .child(
             div()
@@ -128,9 +164,11 @@ fn progress(
         ),
     ];
     div()
+        .debug_selector(|| "progress".into())
         .flex()
         .flex_col()
-        .gap_1()
+        .justify_between()
+        .h(px(CONTROL_HEIGHT))
         .child(div().flex().flex_row().gap_1().children(choices.map(
             |(id, text, count, decision, color)| {
                 let next = filter.clone().with_decision(decision);
@@ -148,7 +186,7 @@ fn progress(
                 .flex()
                 .flex_row()
                 .w_full()
-                .h(px(3.))
+                .h(px(PROGRESS_BAR_HEIGHT))
                 .bg(palette.divider)
                 .child(
                     div()
@@ -171,7 +209,15 @@ fn filter_button(open: bool, filter: &Filter, cx: &mut Context<SortieWindow>) ->
     let extra = filter.clone().with_decision(None).is_active();
     button(palette, "toggle-filters", open || extra)
         .debug_selector(|| "toggle-filters".into())
+        .h(px(CONTROL_HEIGHT))
+        .px_3()
         .child(Text::Filter.get(language))
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child(if open { "▲" } else { "▼" }),
+        )
         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.toggle_filters(cx);
         }))
@@ -185,12 +231,10 @@ fn view_switch(mode: ViewMode, cx: &mut Context<SortieWindow>) -> Div {
         ("view-grid", Text::ViewGrid, ViewMode::Grid),
         ("view-list", Text::ViewList, ViewMode::List),
     ];
-    div()
-        .flex()
-        .flex_row()
-        .gap_1()
+    segments(palette)
+        .h(px(CONTROL_HEIGHT))
         .children(choices.map(|(id, text, choice)| {
-            button(palette, id, mode == choice)
+            segment(palette, id, mode == choice)
                 .debug_selector(|| id.to_string())
                 .child(text.get(language))
                 .when(choice == ViewMode::Grid, |b| {
@@ -202,24 +246,44 @@ fn view_switch(mode: ViewMode, cx: &mut Context<SortieWindow>) -> Div {
         }))
 }
 
+fn option_button(palette: Palette, id: &'static str) -> Stateful<Div> {
+    quiet_button(palette, id)
+        .debug_selector(|| id.to_string())
+        .size(px(CONTROL_HEIGHT))
+        .justify_center()
+}
+
+fn theme_icon(palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .size(px(THEME_ICON_SIZE))
+        .rounded_full()
+        .border_1()
+        .border_color(palette.text)
+        .child(
+            div()
+                .h_full()
+                .w(relative(0.5))
+                .rounded_l_full()
+                .bg(palette.text),
+        )
+}
+
 fn theme_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
     let palette = Palette::current(cx);
     let language = Language::current(cx);
-    let text = match Mode::current(cx) {
-        Mode::Light => Text::ThemeDark,
-        Mode::Dark => Text::ThemeLight,
-    };
-    button(palette, "toggle-theme", false)
-        .debug_selector(|| "toggle-theme".into())
-        .child(text.get(language))
+    option_button(palette, "toggle-theme")
+        .tooltip(hint(Text::SwitchTheme.get(language)))
+        .child(theme_icon(palette))
         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.toggle_theme(cx);
         }))
 }
 
 fn help_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
-    button(Palette::current(cx), "open-help", false)
-        .debug_selector(|| "open-help".into())
+    option_button(Palette::current(cx), "open-help")
+        .tooltip(hint(Text::ShortcutsTitle.get(Language::current(cx))))
         .child("?")
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.toggle_shortcut_help(window, cx);

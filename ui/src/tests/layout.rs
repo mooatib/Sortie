@@ -165,6 +165,43 @@ fn process_help_and_theme_have_buttons(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn top_bar_controls_share_one_height(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&FILES);
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    let progress = vcx.debug_bounds("progress").expect("progress is shown");
+    for selector in ["folder-menu-button", "toggle-filters", "open-process"] {
+        let control = vcx.debug_bounds(selector).expect("control is shown");
+        assert_eq!(control.top(), progress.top(), "{selector}");
+        assert_eq!(control.bottom(), progress.bottom(), "{selector}");
+    }
+}
+
+#[gpui::test]
+fn top_bar_groups_filters_views_and_options(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&FILES);
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    let order = [
+        "folder-menu-button",
+        "progress",
+        "toggle-filters",
+        "view-photo",
+        "view-grid",
+        "view-list",
+        "open-process",
+        "toggle-theme",
+        "open-help",
+    ];
+    let bounds = order.map(|selector| vcx.debug_bounds(selector).expect("control is shown"));
+    for pair in bounds.windows(2) {
+        assert!(pair[0].right() <= pair[1].left());
+    }
+}
+
+#[gpui::test]
 fn file_info_stays_inside_a_short_window(cx: &mut TestAppContext) {
     let fx = Fixture::new(&FILES);
     let (_view, vcx) = open_window(cx, &fx);
