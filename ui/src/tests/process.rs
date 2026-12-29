@@ -256,7 +256,7 @@ fn reject_item(path: std::path::PathBuf) -> sortie_core::plan::PlanItem {
 }
 
 #[gpui::test]
-fn header_counts_only_rejects_the_plan_will_move(cx: &mut TestAppContext) {
+fn run_button_counts_only_rejects_the_plan_will_move(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["live.jpg", "gone-later.jpg"]);
     let rejected_dir = fx.photos.join("_rejected");
     fs::create_dir_all(&rejected_dir).expect("rejected dir");
@@ -271,7 +271,10 @@ fn header_counts_only_rejects_the_plan_will_move(cx: &mut TestAppContext) {
         crate::process_panel::ProcessPanel::new(root, Vec::new(), rejects, None, cx)
     });
     settle(vcx);
-    assert_eq!(panel.read_with(vcx, |p, _| p.rejected_count()), 1);
+    assert_eq!(
+        panel.read_with(vcx, |p, _| p.run_label(crate::i18n::Language::En)),
+        "Move 1 file"
+    );
 }
 
 #[gpui::test]

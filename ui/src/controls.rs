@@ -1,9 +1,11 @@
 use gpui::{
     AnyView, App, Context, Div, ElementId, Hsla, Render, SharedString, Stateful, Window, div,
-    prelude::*,
+    prelude::*, px,
 };
 
 use crate::theme::Palette;
+
+const CHECK_SIZE: f32 = 16.0;
 
 pub fn button(palette: Palette, id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
     if active {
@@ -60,6 +62,37 @@ pub fn menu_row(palette: Palette, id: impl Into<ElementId>, highlighted: bool) -
     } else {
         row.hover(|row| row.bg(palette.button_hover))
     }
+}
+
+pub fn check_column(checked: bool) -> Div {
+    div()
+        .w(px(CHECK_SIZE))
+        .flex_none()
+        .when(checked, |column| column.child("✓"))
+}
+
+pub fn checkbox(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    checked: bool,
+    label: &'static str,
+) -> Stateful<Div> {
+    menu_row(palette, id, false)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(CHECK_SIZE))
+                .rounded_sm()
+                .border_1()
+                .border_color(palette.text_muted)
+                .bg(palette.well_bg)
+                .text_xs()
+                .when(checked, |mark| mark.child("✓")),
+        )
+        .child(div().flex_1().min_w_0().child(label))
 }
 
 pub fn key_hint(palette: Palette, key: &'static str) -> Div {

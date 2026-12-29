@@ -364,4 +364,13 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn dark_messages_are_readable_on_the_window_background() {
+        let p = Palette::for_mode(Mode::Dark);
+        for (name, color) in [("warning", p.warning), ("error", p.error)] {
+            let ratio = contrast(color, p.root_bg);
+            assert!(ratio >= 4.5, "{name} contrast {ratio:.2} is below 4.5");
+        }
+    }
 }
