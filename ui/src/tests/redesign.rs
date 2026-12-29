@@ -267,3 +267,57 @@ fn a_filter_with_matches_selects_a_file_after_an_empty_one(cx: &mut TestAppConte
     assert_eq!(selected(vcx), Some(fx.photos.join("b.jpg")));
     assert!(vcx.debug_bounds("film-0").is_some());
 }
+
+fn add_tags(view: &Entity<SortieWindow>, vcx: &mut VisualTestContext, names: &[String]) {
+    file_list(view, vcx).update(vcx, |list, cx| {
+        list.edit_selection(cx, |session, rows| {
+            names
+                .iter()
+                .map(|name| session.add_tag_many(rows, name).expect("valid tag"))
+                .sum()
+        })
+    });
+    settle(vcx);
+}
+
+#[gpui::test]
+fn a_long_suggestion_wraps_inside_the_popup(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    add_tags(&view, vcx, &["zoo".into(), "zebra ".repeat(9) + "end"]);
+    vcx.simulate_keystrokes("down t");
+    vcx.simulate_input("z");
+    settle(vcx);
+    let short = vcx
+        .debug_bounds("suggestion-zoo")
+        .expect("short tag is suggested");
+    let long = vcx
+        .debug_bounds("suggestion-zebra zebra zebra zebra zebra zebra zebra zebra zebra end")
+        .expect("long tag is suggested");
+    assert!(long.size.height > short.size.height);
+}
+
+#[gpui::test]
+fn clicking_the_suggestion_popup_edge_leaves_tags_alone(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    let mut names: Vec<String> = (0..20).map(|ix| format!("holiday-{ix:02}")).collect();
+    names.push("zoo".into());
+    add_tags(&view, vcx, &names);
+    vcx.simulate_keystrokes("t");
+    vcx.simulate_input("z");
+    settle(vcx);
+    let before = selected_tags(&list, vcx);
+    let popup = vcx
+        .debug_bounds("tag-suggestions")
+        .expect("suggestions are shown");
+    let mut x = popup.left() + px(2.);
+    while x < popup.right() {
+        vcx.simulate_click(point(x, popup.bottom() - px(3.)), Modifiers::none());
+        settle(vcx);
+        x += px(4.);
+    }
+    assert_eq!(selected_tags(&list, vcx), before);
+    assert!(vcx.debug_bounds("tag-suggestions").is_some());
+}

@@ -109,7 +109,7 @@ fn star(value: u8, filled: u8, palette: Palette, cx: &mut Context<SortieWindow>)
         .text_color(if value <= filled {
             palette.rating
         } else {
-            palette.text_dim
+            palette.text_muted
         })
         .hover(|star| star.text_color(palette.rating))
         .child(if value <= filled { "★" } else { "☆" })

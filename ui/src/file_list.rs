@@ -915,7 +915,7 @@ impl FileListView {
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(palette.text_dim)
+                .text_color(palette.text_muted)
                 .when(self.thumbs_failed.has_failed(&entry.path), |body| {
                     body.child(entry.extension_lossy().to_uppercase())
                 }),
@@ -1166,7 +1166,7 @@ impl RowBadges {
         } else {
             format!("#{}", self.tag_count)
         };
-        div().text_color(palette.text_tags).child(text)
+        div().text_color(palette.text_muted).child(text)
     }
 }
 

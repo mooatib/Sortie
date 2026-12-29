@@ -823,7 +823,7 @@ impl SortieWindow {
             .children(self.photo_place(cx).map(|place| {
                 photo_note(palette)
                     .right_2()
-                    .text_color(palette.text_secondary)
+                    .text_color(palette.text_muted)
                     .child(place)
             }))
     }

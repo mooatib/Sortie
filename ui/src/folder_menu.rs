@@ -7,7 +7,7 @@ use gpui::{
 use sortie_core::db::{self, recent::recent_folders};
 
 use crate::actions::{ConfirmFolderChoice, NextFolderChoice, PreviousFolderChoice};
-use crate::controls::key_hint;
+use crate::controls::{key_hint, menu_row, popup};
 use crate::i18n::{Language, Text};
 use crate::theme::Palette;
 
@@ -124,19 +124,7 @@ impl FolderMenu {
     fn row(&self, ix: usize, choice: FolderChoice, cx: &mut Context<Self>) -> Stateful<Div> {
         let palette = Palette::current(cx);
         let language = Language::current(cx);
-        let row = div()
-            .id(("folder-choice", ix))
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|row| row.bg(palette.button_hover))
-            .when(self.highlight == Some(ix), |row| row.bg(palette.selection));
+        let row = menu_row(palette, ("folder-choice", ix), self.highlight == Some(ix));
         let row = match &choice {
             FolderChoice::Browse => row
                 .debug_selector(|| "folder-browse".into())
@@ -220,7 +208,7 @@ impl Render for FolderMenu {
         let none_found = self.recent.as_ref().is_some_and(Vec::is_empty);
         let recent_height =
             (window.viewport_size().height - px(SPACE_AROUND_RECENT)).max(px(MIN_RECENT_HEIGHT));
-        div()
+        popup(palette)
             .debug_selector(|| "folder-menu".into())
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -238,12 +226,6 @@ impl Render for FolderMenu {
             .p_1()
             .flex()
             .flex_col()
-            .rounded_md()
-            .text_sm()
-            .text_color(palette.text)
-            .bg(palette.dropdown_bg)
-            .border_1()
-            .border_color(palette.dropdown_border)
             .children(fixed)
             .child(div().h(px(1.)).my_1().bg(palette.divider))
             .child(
