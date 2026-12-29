@@ -1684,3 +1684,149 @@ fn copy_into_a_write_only_folder_still_succeeds() {
     result.expect("copy");
     assert!(target.exists());
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod no_replace_rename {
+    use std::io;
+    use std::os::unix::fs::symlink;
+
+    use rustix::io::Errno;
+
+    use super::*;
+
+    const FLAG_REJECTIONS: [Errno; 4] =
+        [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
+
+    fn failing_with(errno: Errno) -> impl Fn(&Path, &Path) -> io::Result<()> {
+        move |_, _| Err(errno.into())
+    }
+
+    #[test]
+    fn the_flagged_rename_moves_the_file() {
+        let setup = Setup::new();
+        let a = setup.source("a.jpg", b"new");
+        let target = setup.out("a.jpg");
+
+        mv::rename_with_no_replace_flag(&a, &target).expect("rename");
+
+        assert!(!a.exists());
+        assert_eq!(fs::read(&target).expect("read"), b"new");
+    }
+
+    #[test]
+    fn the_flagged_rename_leaves_an_existing_destination_alone() {
+        let setup = Setup::new();
+        let a = setup.source("a.jpg", b"new");
+        let target = setup.out("a.jpg");
+        fs::write(&target, b"old").expect("write target");
+
+        let err = mv::rename_with_no_replace_flag(&a, &target).expect_err("refused");
+
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&a).expect("read source"), b"new");
+        assert_eq!(fs::read(&target).expect("read target"), b"old");
+    }
+
+    #[test]
+    fn a_file_that_appears_at_the_last_moment_is_not_replaced() {
+        let setup = Setup::new();
+        let a = setup.source("a.jpg", b"new");
+        let target = setup.out("a.jpg");
+        let appear_then_rename = |from: &Path, to: &Path| {
+            fs::write(to, b"late")?;
+            mv::rename_with_no_replace_flag(from, to)
+        };
+
+        let result = mv::move_with(&a, &target, &setup.trash, &appear_then_rename);
+
+        assert!(matches!(result, Err(MoveError::DestinationExists)));
+        assert_eq!(fs::read(&a).expect("read source"), b"new");
+        assert_eq!(fs::read(&target).expect("read target"), b"late");
+    }
+
+    #[test]
+    fn a_symlink_is_renamed_as_a_link_and_never_replaces_a_dangling_one() {
+        let setup = Setup::new();
+        let pointee = setup.source("pointee.jpg", b"data");
+        let link = setup.dir.path().join("src").join("link.jpg");
+        symlink(&pointee, &link).expect("link");
+        let dangling = setup.out("dangling.jpg");
+        symlink(setup.out("nowhere"), &dangling).expect("dangling");
+
+        let refused = mv::rename_with_no_replace_flag(&link, &dangling).expect_err("refused");
+        mv::rename_with_no_replace_flag(&link, &setup.out("link.jpg")).expect("rename");
+
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            fs::read_link(&dangling).expect("dangling"),
+            setup.out("nowhere")
+        );
+        assert_eq!(
+            fs::read_link(setup.out("link.jpg")).expect("moved"),
+            pointee
+        );
+        assert_eq!(fs::read(&pointee).expect("pointee"), b"data");
+    }
+
+    #[test]
+    fn a_rejected_flag_falls_back_to_moving_without_it() {
+        for errno in FLAG_REJECTIONS {
+            let setup = Setup::new();
+            let a = setup.source("a.jpg", b"new");
+            let target = setup.out("a.jpg");
+
+            mv::rename_exclusively(&a, &target, &failing_with(errno)).expect("fallback");
+
+            assert!(!a.exists(), "{errno:?}");
+            assert_eq!(fs::read(&target).expect("read"), b"new", "{errno:?}");
+        }
+    }
+
+    #[test]
+    fn the_fallback_leaves_an_existing_destination_alone() {
+        for errno in FLAG_REJECTIONS {
+            let setup = Setup::new();
+            let a = setup.source("a.jpg", b"new");
+            let target = setup.out("a.jpg");
+            fs::write(&target, b"old").expect("write target");
+
+            let err =
+                mv::rename_exclusively(&a, &target, &failing_with(errno)).expect_err("refused");
+
+            assert_eq!(err.kind(), io::ErrorKind::AlreadyExists, "{errno:?}");
+            assert_eq!(fs::read(&a).expect("read source"), b"new", "{errno:?}");
+            assert_eq!(fs::read(&target).expect("read target"), b"old", "{errno:?}");
+        }
+    }
+
+    #[test]
+    fn other_rename_errors_do_not_fall_back() {
+        for errno in [Errno::EXIST, Errno::XDEV, Errno::ACCESS, Errno::PERM] {
+            let setup = Setup::new();
+            let a = setup.source("a.jpg", b"new");
+            let target = setup.out("a.jpg");
+
+            let err =
+                mv::rename_exclusively(&a, &target, &failing_with(errno)).expect_err("propagated");
+
+            assert_eq!(err.raw_os_error(), Some(errno.raw_os_error()));
+            assert!(a.exists(), "{errno:?}");
+            assert!(!target.exists(), "{errno:?}");
+        }
+    }
+
+    #[test]
+    fn a_cross_device_error_still_reaches_the_copy_path() {
+        let setup = Setup::new();
+        let a = setup.source("a.jpg", b"new");
+        let target = setup.out("a.jpg");
+
+        let outcome = mv::move_with(&a, &target, &setup.trash, &|from, to| {
+            mv::rename_exclusively(from, to, &failing_with(Errno::XDEV))
+        })
+        .expect("move");
+
+        assert!(outcome.across_devices);
+        assert_eq!(fs::read(&target).expect("read"), b"new");
+    }
+}
