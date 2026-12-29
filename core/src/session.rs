@@ -1,9 +1,10 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::decision::{Counters, Decision};
 use crate::file_entry::FileEntry;
 use crate::filter::Filter;
+use crate::history::{MarkHistory, PreviousMark};
 use crate::sort::{SortKey, SortOrder, sort_by_entry};
 use crate::tags::{Common, Label, Rating, TagError, TagSet, normalize_tag, tag_key};
 
@@ -50,6 +51,15 @@ impl Row {
         }
     }
 
+    fn mark(&self) -> PreviousMark {
+        PreviousMark {
+            path: self.entry.path.clone(),
+            size: self.entry.size,
+            mtime_ns: self.entry.mtime_ns(),
+            state: self.state(),
+        }
+    }
+
     fn change(&self) -> Change {
         Change {
             path: self.entry.path.clone(),
@@ -85,20 +95,12 @@ struct TagUse {
 }
 
 #[derive(Debug)]
-struct PreviousState {
-    path: PathBuf,
-    state: FileState,
-}
-
-const MAX_UNDO_STEPS: usize = 200;
-
-#[derive(Debug)]
 pub struct Session {
     root: PathBuf,
     rows: Vec<Row>,
     pending: Vec<Change>,
     tag_use: HashMap<String, TagUse>,
-    undo_steps: VecDeque<Vec<PreviousState>>,
+    history: MarkHistory,
 }
 
 impl Session {
@@ -108,7 +110,7 @@ impl Session {
             rows: Vec::new(),
             pending: Vec::new(),
             tag_use: HashMap::new(),
-            undo_steps: VecDeque::new(),
+            history: MarkHistory::default(),
         };
         for row in &rows {
             for name in row.tags.iter() {
@@ -128,6 +130,12 @@ impl Session {
             }
         }
         self
+    }
+
+    pub fn inherit_history(&mut self, previous: &mut Session) {
+        if previous.root == self.root {
+            self.history = std::mem::take(&mut previous.history);
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -297,19 +305,25 @@ impl Session {
     }
 
     pub fn undo_last_edit(&mut self) -> Vec<usize> {
-        let Some(step) = self.undo_steps.pop_back() else {
-            return Vec::new();
-        };
-        let mut previous: HashMap<PathBuf, FileState> = step
-            .into_iter()
-            .map(|previous| (previous.path, previous.state))
-            .collect();
-        let restored: Vec<(usize, FileState)> = self
+        let rows: HashMap<&Path, (usize, &Row)> = self
             .rows
             .iter()
             .enumerate()
-            .filter_map(|(ix, row)| Some((ix, previous.remove(&row.entry.path)?)))
+            .map(|(ix, row)| (row.entry.path.as_path(), (ix, row)))
             .collect();
+        let find = |mark: &PreviousMark| {
+            let &(ix, row) = rows.get(mark.path.as_path())?;
+            let same_file = row.entry.size == mark.size && row.entry.mtime_ns() == mark.mtime_ns;
+            same_file.then_some(ix)
+        };
+        let Some(step) = self.history.take_latest(|mark| find(mark).is_some()) else {
+            return Vec::new();
+        };
+        let mut restored: Vec<(usize, FileState)> = step
+            .into_iter()
+            .filter_map(|mark| Some((find(&mark)?, mark.state)))
+            .collect();
+        restored.sort_by_key(|&(ix, _)| ix);
         restored
             .into_iter()
             .map(|(ix, state)| {
@@ -346,21 +360,13 @@ impl Session {
             let Some(row) = self.rows.get(ix) else {
                 continue;
             };
-            let previous = PreviousState {
-                path: row.entry.path.clone(),
-                state: row.state(),
-            };
+            let previous = row.mark();
             if edit(self, ix) {
                 step.push(previous);
             }
         }
         let changed = step.len();
-        if changed > 0 {
-            self.undo_steps.push_back(step);
-            if self.undo_steps.len() > MAX_UNDO_STEPS {
-                self.undo_steps.pop_front();
-            }
-        }
+        self.history.record(step);
         changed
     }
 
@@ -518,21 +524,43 @@ mod tests {
         assert!(!s.rows()[1].tags.contains("beach"));
     }
 
+    fn session_at(root: &str) -> Session {
+        Session::new(PathBuf::from(root), session().rows().to_vec())
+    }
+
     #[test]
-    fn undo_history_drops_the_oldest_steps() {
+    fn history_survives_a_rescan_of_the_same_folder() {
         let mut s = session();
-        for step in 0..=MAX_UNDO_STEPS {
-            let label = if step % 2 == 0 {
-                Label::Red
-            } else {
-                Label::Blue
-            };
-            s.set_label_many(&[0], label);
-        }
-        let undone = (0..=MAX_UNDO_STEPS)
-            .filter(|_| !s.undo_last_edit().is_empty())
-            .count();
-        assert_eq!(undone, MAX_UNDO_STEPS);
+        s.set_decision_many(&[1], Decision::Keep);
+        let mut empty = Session::new(PathBuf::from("/folder"), Vec::new());
+        empty.inherit_history(&mut s);
+        assert!(empty.undo_last_edit().is_empty());
+        let mut rescanned = Session::new(PathBuf::from("/folder"), s.rows().to_vec());
+        rescanned.inherit_history(&mut empty);
+        assert_eq!(rescanned.undo_last_edit(), vec![1]);
+        assert_eq!(rescanned.rows()[1].decision, Decision::Undecided);
+    }
+
+    #[test]
+    fn history_is_dropped_for_another_folder() {
+        let mut s = session();
+        s.set_decision_many(&[1], Decision::Keep);
+        let mut other = session_at("/other");
+        other.inherit_history(&mut s);
+        assert!(other.undo_last_edit().is_empty());
+    }
+
+    #[test]
+    fn undo_leaves_a_replaced_file_alone() {
+        let mut s = session();
+        s.set_decision_many(&[1], Decision::Keep);
+        let mut rows = s.rows().to_vec();
+        rows[1].entry.size += 1;
+        let mut rescanned = Session::new(PathBuf::from("/folder"), rows);
+        rescanned.inherit_history(&mut s);
+        assert!(rescanned.undo_last_edit().is_empty());
+        assert_eq!(rescanned.rows()[1].decision, Decision::Keep);
+        assert_eq!(rescanned.pending_len(), 0);
     }
 
     #[test]
