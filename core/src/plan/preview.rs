@@ -20,7 +20,7 @@ pub struct DestinationGroup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewRow {
     Group(usize),
-    Operation(usize),
+    Operation { group: usize, index: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -39,10 +39,13 @@ impl PlanPreview {
         let mut preview = Self::default();
         for (folder, indices) in folders {
             let (anchor, shown) = anchor_folder(folder, source, target);
-            preview.rows.push(PreviewRow::Group(preview.groups.len()));
-            preview
-                .rows
-                .extend(indices.iter().copied().map(PreviewRow::Operation));
+            let group = preview.groups.len();
+            preview.rows.push(PreviewRow::Group(group));
+            preview.rows.extend(
+                indices
+                    .iter()
+                    .map(|&index| PreviewRow::Operation { group, index }),
+            );
             preview.groups.push(DestinationGroup {
                 anchor,
                 folder: shown.to_path_buf(),
@@ -120,12 +123,12 @@ mod tests {
             preview.rows,
             [
                 PreviewRow::Group(0),
-                PreviewRow::Operation(1),
+                PreviewRow::Operation { group: 0, index: 1 },
                 PreviewRow::Group(1),
-                PreviewRow::Operation(2),
+                PreviewRow::Operation { group: 1, index: 2 },
                 PreviewRow::Group(2),
-                PreviewRow::Operation(0),
-                PreviewRow::Operation(3),
+                PreviewRow::Operation { group: 2, index: 0 },
+                PreviewRow::Operation { group: 2, index: 3 },
             ]
         );
     }

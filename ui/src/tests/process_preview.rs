@@ -52,14 +52,18 @@ fn preview_groups_relative_paths_by_destination_folder(cx: &mut TestAppContext) 
     let shown = lines(&panel, vcx);
     let dated = shown
         .iter()
-        .position(|line| line.starts_with("Target: "))
+        .position(|line| line.starts_with("In target folder: "))
         .expect("kept files are grouped under the target folder");
 
-    assert!(shown.contains(&"Source: _rejected (1 file)".to_string()));
-    assert!(shown.contains(&"a.jpg -> a.jpg".to_string()));
+    assert!(shown.contains(&"In source folder: _rejected (1 file)".to_string()));
+    assert!(shown.contains(&"a.jpg -> _rejected/a.jpg".to_string()));
     assert!(shown[dated].ends_with("(2 files)"));
-    assert_eq!(shown[dated + 1], "b.jpg -> b.jpg");
-    assert_eq!(shown[dated + 2], "c.jpg -> c.jpg");
+    let folder = shown[dated]
+        .strip_prefix("In target folder: ")
+        .and_then(|heading| heading.strip_suffix(" (2 files)"))
+        .expect("heading names the dated folder");
+    assert_eq!(shown[dated + 1], format!("b.jpg -> {folder}/b.jpg"));
+    assert_eq!(shown[dated + 2], format!("c.jpg -> {folder}/c.jpg"));
     assert_eq!(shown.len(), 5);
     let base = fx.photos.parent().expect("fixture has a parent");
     let base = base.display().to_string();
@@ -90,8 +94,9 @@ fn preview_of_organize_in_place_is_relative_to_the_source(cx: &mut TestAppContex
         .expect("panel is open");
     let shown = lines(&panel, vcx);
     assert_eq!(shown.len(), 2);
-    assert!(shown[0].starts_with("Source: "), "{shown:?}");
-    assert_eq!(shown[1], "a.jpg -> a.jpg");
+    assert!(shown[0].starts_with("In source folder"), "{shown:?}");
+    assert!(shown[1].starts_with("a.jpg -> "), "{shown:?}");
+    assert!(shown[1].ends_with("/a.jpg"), "{shown:?}");
 }
 
 #[gpui::test]
@@ -109,8 +114,8 @@ fn source_outside_the_folder_is_shown_in_full(cx: &mut TestAppContext) {
     assert_eq!(
         lines(&panel, vcx),
         [
-            "Source: _rejected (1 file)".to_string(),
-            format!("{} -> stray.jpg", stray.display()),
+            "In source folder: _rejected (1 file)".to_string(),
+            format!("{} -> _rejected/stray.jpg", stray.display()),
         ]
     );
 }
@@ -146,5 +151,8 @@ fn non_utf8_names_are_previewed(cx: &mut TestAppContext) {
         cx.add_window_view(|_window, cx| ProcessPanel::new(root, Vec::new(), rejects, None, cx));
     settle(vcx);
 
-    assert_eq!(lines(&panel, vcx)[1], "caf\u{fffd}.jpg -> caf\u{fffd}.jpg");
+    assert_eq!(
+        lines(&panel, vcx)[1],
+        "caf\u{fffd}.jpg -> _rejected/caf\u{fffd}.jpg"
+    );
 }

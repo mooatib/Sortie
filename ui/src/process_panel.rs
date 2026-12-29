@@ -566,9 +566,10 @@ impl ProcessPanel {
                     let group = self.preview.groups.get(group)?;
                     Some(group_row(ix, group, language, palette))
                 }
-                PreviewRow::Operation(index) => {
+                PreviewRow::Operation { group, index } => {
+                    let group = self.preview.groups.get(group)?;
                     let op = plan.operations.get(index)?;
-                    Some(op_row(ix, op, &self.root, language, palette))
+                    Some(op_row(ix, op, group, &self.root, language, palette))
                 }
             })
             .collect()
@@ -585,18 +586,24 @@ impl ProcessPanel {
             .filter_map(|row| match *row {
                 PreviewRow::Group(group) => {
                     let group = self.preview.groups.get(group)?;
+                    let folder = group.folder.display().to_string();
+                    let heading: Vec<&str> = group_label(group, language)
+                        .into_iter()
+                        .chain(Some(folder.as_str()).filter(|folder| !folder.is_empty()))
+                        .collect();
                     Some(format!(
                         "{} ({})",
-                        group_heading(group, language),
+                        heading.join(" "),
                         group_count(group, language)
                     ))
                 }
-                PreviewRow::Operation(index) => {
+                PreviewRow::Operation { group, index } => {
+                    let group = self.preview.groups.get(group)?;
                     let op = plan.operations.get(index)?;
                     Some(format!(
                         "{} -> {}",
                         source_label(&op.source, &self.root),
-                        destination_name(op)
+                        destination_label(group, op)
                     ))
                 }
             })
@@ -1012,19 +1019,16 @@ fn summary_text(plan: &OperationPlan, language: Language) -> String {
     parts.join(", ")
 }
 
-fn group_heading(group: &DestinationGroup, language: Language) -> String {
+fn group_label(group: &DestinationGroup, language: Language) -> Option<&'static str> {
     let at_root = group.folder.as_os_str().is_empty();
-    let template = match group.anchor {
-        Anchor::Source if at_root => return Text::SourceFolderRoot.get(language).to_string(),
-        Anchor::Target if at_root => return Text::TargetFolderRoot.get(language).to_string(),
+    let text = match group.anchor {
+        Anchor::Source if at_root => Text::SourceFolderRoot,
+        Anchor::Target if at_root => Text::TargetFolderRoot,
         Anchor::Source => Text::InSourceFolder,
         Anchor::Target => Text::InTargetFolder,
-        Anchor::Outside => return group.folder.display().to_string(),
+        Anchor::Outside => return None,
     };
-    fill(
-        template.get(language),
-        &[("path", &group.folder.display().to_string())],
-    )
+    Some(text.get(language))
 }
 
 fn group_count(group: &DestinationGroup, language: Language) -> String {
@@ -1039,10 +1043,10 @@ fn source_label(source: &Path, root: &Path) -> String {
     path_within(source, root).display().to_string()
 }
 
-fn destination_name(op: &PlannedOp) -> String {
+fn destination_label(group: &DestinationGroup, op: &PlannedOp) -> String {
     op.destination
         .file_name()
-        .map_or(op.destination.as_path(), Path::new)
+        .map_or_else(|| op.destination.clone(), |name| group.folder.join(name))
         .display()
         .to_string()
 }
@@ -1079,7 +1083,8 @@ fn group_row(
     preview_row(ix)
         .border_b_1()
         .border_color(palette.divider)
-        .child(path_cell(group_heading(group, language)))
+        .children(group_label(group, language).map(|label| div().flex_none().child(label)))
+        .child(path_cell(group.folder.display().to_string()))
         .child(
             div()
                 .text_color(palette.text_subtle)
@@ -1090,6 +1095,7 @@ fn group_row(
 fn op_row(
     ix: usize,
     op: &PlannedOp,
+    group: &DestinationGroup,
     root: &Path,
     language: Language,
     palette: Palette,
@@ -1108,7 +1114,7 @@ fn op_row(
         )
         .child(path_cell(source_label(&op.source, root)))
         .child(div().text_color(palette.text_subtle).child("->"))
-        .child(path_cell(destination_name(op)))
+        .child(path_cell(destination_label(group, op)))
         .child(
             div()
                 .w(px(80.))
