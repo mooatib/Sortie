@@ -316,9 +316,9 @@ impl FileListView {
             return;
         }
         let before = self.selected_path();
-        let position = self.selected_position();
+        let position = self.selected_position().unwrap_or(0);
         self.filter = filter;
-        self.refresh_visible(position);
+        self.refresh_visible(Some(position));
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
@@ -546,10 +546,11 @@ impl FileListView {
         self.visible = self.session.visible(&self.filter);
         self.selection.retain_visible(&self.visible);
         if self.selection.cursor().is_none() {
-            let position = prefer_position
-                .unwrap_or(0)
-                .min(self.visible.len().saturating_sub(1));
-            if let Some(&row) = self.visible.get(position) {
+            let preferred = prefer_position.and_then(|pos| {
+                self.visible
+                    .get(pos.min(self.visible.len().saturating_sub(1)))
+            });
+            if let Some(&row) = preferred {
                 self.selection.click(row);
             }
         }
