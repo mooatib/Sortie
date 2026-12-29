@@ -31,11 +31,11 @@ none
 
 ## Safety checklist (see CLAUDE.md)
 
-- [ ] Undone marks are persisted through the existing save path, with tests
-- [ ] No overwrite, no permanent delete
-- [ ] No I/O on the UI thread
-- [ ] Filesystem tests use `tempfile`, never real user paths
-- [ ] No `unwrap()`/`expect()` in non-test code
+- [x] Undone marks are persisted through the existing save path, with tests
+- [x] No overwrite, no permanent delete
+- [x] No I/O on the UI thread
+- [x] Filesystem tests use `tempfile`, never real user paths
+- [x] No `unwrap()`/`expect()` in non-test code
 
 ## Done when
 

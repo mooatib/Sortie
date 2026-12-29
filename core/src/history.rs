@@ -36,7 +36,12 @@ impl MarkHistory {
             .steps
             .iter()
             .rposition(|step| step.iter().any(&is_present))?;
-        self.steps.remove(at)
+        let step = self.steps.remove(at)?;
+        let (present, absent): (Step, Step) = step.into_iter().partition(&is_present);
+        if !absent.is_empty() {
+            self.steps.insert(at, absent);
+        }
+        Some(present)
     }
 }
 
@@ -85,6 +90,18 @@ mod tests {
         assert_eq!(history.take_latest(here), Some(step("here")));
         assert_eq!(history.take_latest(here), None);
         assert_eq!(history.take_latest(any), Some(step("away")));
+    }
+
+    #[test]
+    fn the_absent_part_of_a_step_stays_in_place() {
+        let mut history = MarkHistory::default();
+        history.record(step("older"));
+        history.record([step("here"), step("away")].concat());
+        let here = |mark: &PreviousMark| mark.path.as_path() == Path::new("here");
+        assert_eq!(history.take_latest(here), Some(step("here")));
+        assert_eq!(history.take_latest(here), None);
+        assert_eq!(history.take_latest(any), Some(step("away")));
+        assert_eq!(history.take_latest(any), Some(step("older")));
     }
 
     #[test]
