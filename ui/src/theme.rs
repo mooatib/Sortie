@@ -1,4 +1,4 @@
-use gpui::{App, Hsla, WindowAppearance, hsla, rgb, rgba};
+use gpui::{App, Hsla, WindowAppearance, rgb, rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -51,11 +51,6 @@ pub struct Palette {
     pub text: Hsla,
     pub text_hover: Hsla,
     pub text_muted: Hsla,
-    pub text_subtle: Hsla,
-    pub text_dim: Hsla,
-    pub text_secondary: Hsla,
-    pub text_toggle: Hsla,
-    pub text_tags: Hsla,
     pub placeholder: Hsla,
     pub caret: Hsla,
     pub text_selection: Hsla,
@@ -117,12 +112,7 @@ impl Palette {
             text: opaque(0xdddddd),
             text_hover: opaque(0xffffff),
             text_muted: opaque(0xb8b8b8),
-            text_subtle: opaque(0x888888),
-            text_dim: opaque(0x777777),
-            text_secondary: opaque(0xaaaaaa),
-            text_toggle: opaque(0xbbbbbb),
-            text_tags: opaque(0xb7c3d2),
-            placeholder: hsla(0., 0., 0.6, 0.6),
+            placeholder: opaque(0x909090),
             caret: opaque(0x7fb2ff),
             text_selection: translucent(0x4a86d066),
             warning: opaque(0xe0a030),
@@ -164,12 +154,7 @@ impl Palette {
             text: opaque(0x1e1e1e),
             text_hover: opaque(0x000000),
             text_muted: opaque(0x4e4e4e),
-            text_subtle: opaque(0x4e4e4e),
-            text_dim: opaque(0x4e4e4e),
-            text_secondary: opaque(0x4d4d4d),
-            text_toggle: opaque(0x4a4a4a),
-            text_tags: opaque(0x414f61),
-            placeholder: hsla(0., 0., 0.42, 1.0),
+            placeholder: opaque(0x6b6b6b),
             caret: opaque(0x1e1e1e),
             text_selection: translucent(0x2f6fd655),
             warning: opaque(0x6e4600),
@@ -241,11 +226,7 @@ mod tests {
             (p.text, 0xdddddd),
             (p.text_hover, 0xffffff),
             (p.text_muted, 0xb8b8b8),
-            (p.text_subtle, 0x888888),
-            (p.text_dim, 0x777777),
-            (p.text_secondary, 0xaaaaaa),
-            (p.text_toggle, 0xbbbbbb),
-            (p.text_tags, 0xb7c3d2),
+            (p.placeholder, 0x909090),
             (p.caret, 0x7fb2ff),
             (p.warning, 0xe0a030),
             (p.warning_unread, 0xe0a040),
@@ -264,7 +245,6 @@ mod tests {
         for (actual, hex) in expected {
             assert_eq!(actual, opaque(hex), "dark colour {hex:#08x}");
         }
-        assert_eq!(p.placeholder, hsla(0., 0., 0.6, 0.6));
         assert_eq!(p.text_selection, translucent(0x4a86d066));
     }
 
@@ -297,17 +277,9 @@ mod tests {
     }
 
     #[test]
-    fn light_text_colours_are_readable_on_light_backgrounds() {
+    fn light_status_colours_are_readable_on_light_backgrounds() {
         let p = Palette::for_mode(Mode::Light);
         let texts = [
-            ("text", p.text),
-            ("text_hover", p.text_hover),
-            ("text_muted", p.text_muted),
-            ("text_subtle", p.text_subtle),
-            ("text_dim", p.text_dim),
-            ("text_secondary", p.text_secondary),
-            ("text_toggle", p.text_toggle),
-            ("text_tags", p.text_tags),
             ("warning", p.warning),
             ("warning_unread", p.warning_unread),
             ("rating", p.rating),
@@ -326,13 +298,9 @@ mod tests {
     }
 
     #[test]
-    fn dark_text_colours_are_readable_on_dark_backgrounds() {
+    fn dark_status_colours_are_readable_on_dark_backgrounds() {
         let p = Palette::for_mode(Mode::Dark);
         let texts = [
-            ("text", p.text),
-            ("text_hover", p.text_hover),
-            ("text_muted", p.text_muted),
-            ("text_tags", p.text_tags),
             ("rating", p.rating),
             ("decision_keep", p.decision_keep),
             ("decision_reject", p.decision_reject),
@@ -352,6 +320,46 @@ mod tests {
                 assert!(
                     ratio >= 4.5,
                     "{name} on {background_name} contrast {ratio:.2} is below 4.5"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_roles_are_readable_on_every_surface_in_both_modes() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let p = Palette::for_mode(mode);
+            let texts = [
+                ("text", p.text),
+                ("text_hover", p.text_hover),
+                ("text_muted", p.text_muted),
+            ];
+            let surfaces = [
+                ("root_bg", p.root_bg),
+                ("well_bg", p.well_bg),
+                ("dropdown_bg", p.dropdown_bg),
+                ("row_hover", p.row_hover),
+                ("chip_bg", p.chip_bg),
+                ("chip_partial_bg", p.chip_partial_bg),
+                ("button_bg", p.button_bg),
+                ("button_hover", p.button_hover),
+                ("selection", p.selection),
+                ("cursor", p.cursor),
+            ];
+            let mut pairs = vec![
+                ("text", p.text, "primary_bg", p.primary_bg),
+                ("placeholder", p.placeholder, "well_bg", p.well_bg),
+            ];
+            for (name, color) in texts {
+                for (surface_name, surface) in surfaces {
+                    pairs.push((name, color, surface_name, surface));
+                }
+            }
+            for (name, color, surface_name, surface) in pairs {
+                let ratio = contrast(color, surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{mode:?} {name} on {surface_name} contrast {ratio:.2} is below 4.5"
                 );
             }
         }

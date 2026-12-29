@@ -33,6 +33,35 @@ fn shape(id: impl Into<ElementId>, background: Hsla) -> Stateful<Div> {
         .bg(background)
 }
 
+pub fn popup(palette: Palette) -> Div {
+    div()
+        .rounded_md()
+        .text_sm()
+        .text_color(palette.text)
+        .bg(palette.dropdown_bg)
+        .border_1()
+        .border_color(palette.dropdown_border)
+}
+
+pub fn menu_row(palette: Palette, id: impl Into<ElementId>, highlighted: bool) -> Stateful<Div> {
+    let row = div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer();
+    if highlighted {
+        row.bg(palette.selection)
+    } else {
+        row.hover(|row| row.bg(palette.button_hover))
+    }
+}
+
 pub fn key_hint(palette: Palette, key: &'static str) -> Div {
     div().text_xs().text_color(palette.text_muted).child(key)
 }
@@ -44,16 +73,7 @@ struct Hint {
 impl Render for Hint {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::current(cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .text_sm()
-            .text_color(palette.text)
-            .bg(palette.dropdown_bg)
-            .border_1()
-            .border_color(palette.dropdown_border)
-            .child(self.text.clone())
+        popup(palette).px_2().py_1().child(self.text.clone())
     }
 }
 

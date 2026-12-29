@@ -16,6 +16,7 @@ use sortie_core::{
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
+use crate::controls::{button, primary_button};
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::Palette;
 use crate::trash::TrashHandle;
@@ -616,30 +617,37 @@ impl ProcessPanel {
         let can_run = self.can_run();
         let busy = self.busy();
         let running = matches!(self.run, RunStatus::Running { .. });
+        let run_button = if can_run {
+            primary_button(palette, "process-run")
+        } else {
+            button(palette, "process-run", false)
+        };
         let mut buttons = div().flex().flex_row().gap_2().items_center().child(
-            button(palette, "process-run", Text::RunButton.get(language))
+            run_button
+                .child(Text::RunButton.get(language))
                 .debug_selector(|| "process-run".into())
                 .when(!can_run, |b| b.opacity(0.4))
-                .when(can_run, |b| b.bg(palette.primary_bg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_run(cx))),
         );
         if running {
             buttons = buttons.child(
-                button(palette, "process-cancel", Text::CancelButton.get(language))
+                button(palette, "process-cancel", false)
+                    .child(Text::CancelButton.get(language))
                     .debug_selector(|| "process-cancel".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_run(cx))),
             );
         }
         if let Some(run_id) = self.undo_target {
             buttons = buttons.child(
-                button(palette, "process-undo", Text::UndoLastRun.get(language))
+                button(palette, "process-undo", false)
+                    .child(Text::UndoLastRun.get(language))
                     .debug_selector(|| "process-undo".into())
                     .when(busy, |b| b.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.start_undo(cx);
                     })),
             );
-            buttons = buttons.child(div().text_sm().text_color(palette.text_subtle).child(fill(
+            buttons = buttons.child(div().text_sm().text_color(palette.text_muted).child(fill(
                 Text::RunNumber.get(language),
                 &[("run", &run_id.to_string())],
             )));
@@ -657,14 +665,14 @@ impl ProcessPanel {
             section = section.child(
                 div()
                     .text_sm()
-                    .text_color(palette.text_subtle)
+                    .text_color(palette.text_muted)
                     .child(Text::FilesMoved.get(language)),
             );
         } else if self.plan_consumed {
             section = section.child(
                 div()
                     .text_sm()
-                    .text_color(palette.text_subtle)
+                    .text_color(palette.text_muted)
                     .child(Text::PlanRan.get(language)),
             );
         }
@@ -781,9 +789,9 @@ impl ProcessPanel {
         for (id, label, strategy) in strategies {
             let active = self.settings.strategy == strategy;
             strategy_row = strategy_row.child(
-                button(palette, id, label)
+                button(palette, id, active)
+                    .child(label)
                     .debug_selector(|| format!("process-{id}"))
-                    .when(active, |b| b.bg(palette.selection))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_strategy(strategy, cx);
                     })),
@@ -798,15 +806,11 @@ impl ProcessPanel {
             .items_center()
             .child(div().w(px(80.)).child(Text::RejectedLabel.get(language)))
             .child(
-                button(
-                    palette,
-                    "toggle-move-rejected",
-                    Text::MoveRejected.get(language),
-                )
-                .when(move_rejected, |b| b.bg(palette.selection))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.toggle_move_rejected(cx);
-                })),
+                button(palette, "toggle-move-rejected", move_rejected)
+                    .child(Text::MoveRejected.get(language))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_move_rejected(cx);
+                    })),
             );
 
         let write_sidecars = self.settings.write_sidecars;
@@ -817,15 +821,11 @@ impl ProcessPanel {
             .items_center()
             .child(div().w(px(80.)).child(Text::Tags.get(language)))
             .child(
-                button(
-                    palette,
-                    "toggle-write-sidecars",
-                    Text::WriteSidecars.get(language),
-                )
-                .when(write_sidecars, |b| b.bg(palette.selection))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.toggle_write_sidecars(cx);
-                })),
+                button(palette, "toggle-write-sidecars", write_sidecars)
+                    .child(Text::WriteSidecars.get(language))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_write_sidecars(cx);
+                    })),
             );
 
         let target_text = match (self.settings.strategy, &self.settings.target) {
@@ -844,7 +844,8 @@ impl ProcessPanel {
             .items_center()
             .child(div().w(px(80.)).child(Text::Target.get(language)))
             .child(
-                button(palette, "pick-target", Text::ChooseFolder.get(language))
+                button(palette, "pick-target", false)
+                    .child(Text::ChooseFolder.get(language))
                     .when(in_place, |b| b.opacity(0.4))
                     .debug_selector(|| "process-choose-target".into())
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -857,7 +858,7 @@ impl ProcessPanel {
                 div()
                     .flex_1()
                     .truncate()
-                    .text_color(palette.text_secondary)
+                    .text_color(palette.text_muted)
                     .child(target_text),
             );
 
@@ -866,8 +867,8 @@ impl ProcessPanel {
         for (index, (label, _)) in PRESETS.iter().enumerate() {
             let active = self.preset == index;
             pattern_row = pattern_row.child(
-                button(palette, ("preset", index), label.get(language))
-                    .when(active, |b| b.bg(palette.selection))
+                button(palette, ("preset", index), active)
+                    .child(label.get(language))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_preset(index, cx);
                     })),
@@ -905,7 +906,7 @@ impl ProcessPanel {
                 div()
                     .pl(px(88.))
                     .text_sm()
-                    .text_color(palette.text_subtle)
+                    .text_color(palette.text_muted)
                     .child(fill(
                         Text::PresetNote.get(language),
                         &[("example", &example)],
@@ -940,7 +941,7 @@ fn error_list(
         );
     }
     if errors.len() > MAX_ERRORS_SHOWN {
-        list = list.child(div().text_color(palette.text_subtle).child(fill(
+        list = list.child(div().text_color(palette.text_muted).child(fill(
             Text::MoreCount.get(language),
             &[("count", &(errors.len() - MAX_ERRORS_SHOWN).to_string())],
         )));
@@ -1087,7 +1088,7 @@ fn group_row(
         .child(path_cell(group.folder.display().to_string()))
         .child(
             div()
-                .text_color(palette.text_subtle)
+                .text_color(palette.text_muted)
                 .child(group_count(group, language)),
         )
 }
@@ -1113,7 +1114,7 @@ fn op_row(
                 .child(kind),
         )
         .child(path_cell(source_label(&op.source, root)))
-        .child(div().text_color(palette.text_subtle).child("->"))
+        .child(div().text_color(palette.text_muted).child("->"))
         .child(path_cell(destination_label(group, op)))
         .child(
             div()
@@ -1151,7 +1152,7 @@ fn problem_rows(
         );
     }
     if entries.len() > MAX_SKIPPED_SHOWN {
-        rows = rows.child(div().text_color(palette.text_subtle).child(fill(
+        rows = rows.child(div().text_color(palette.text_muted).child(fill(
             Text::MoreCount.get(language),
             &[("count", &(entries.len() - MAX_SKIPPED_SHOWN).to_string())],
         )));
@@ -1185,22 +1186,6 @@ fn skip_text(reason: &SkipReason) -> String {
     reason.to_string()
 }
 
-fn button(
-    palette: Palette,
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<String>,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .bg(palette.button_bg)
-        .cursor_pointer()
-        .hover(|b| b.bg(palette.button_hover))
-        .child(label.into())
-}
-
 impl Render for ProcessPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
@@ -1210,7 +1195,7 @@ impl Render for ProcessPanel {
         let body = match &self.plan {
             None => div()
                 .p_3()
-                .text_color(palette.text_subtle)
+                .text_color(palette.text_muted)
                 .child(if self.dates_ready {
                     Text::PlanningNow.get(language)
                 } else {
@@ -1289,7 +1274,7 @@ impl Render for ProcessPanel {
                     .items_center()
                     .gap_3()
                     .child(div().text_lg().child(Text::ProcessTitle.get(language)))
-                    .child(div().flex_1().text_color(palette.text_subtle).child(fill(
+                    .child(div().flex_1().text_color(palette.text_muted).child(fill(
                         Text::ProcessSummary.get(language),
                         &[
                             ("kept", &kept.to_string()),
@@ -1305,9 +1290,11 @@ impl Render for ProcessPanel {
                         ],
                     )))
                     .child(
-                        button(palette, "process-close", Text::CloseEsc.get(language)).on_click(
-                            cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
-                        ),
+                        button(palette, "process-close", false)
+                            .child(Text::CloseEsc.get(language))
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
+                            ),
                     ),
             )
             .child(controls)

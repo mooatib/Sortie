@@ -77,7 +77,7 @@ pub fn overlay(focus: &FocusHandle, language: Language, palette: Palette) -> imp
             .gap_1()
             .child(
                 div()
-                    .text_color(palette.text_subtle)
+                    .text_color(palette.text_muted)
                     .child(title.get(language)),
             )
             .children(rows.iter().map(|(keys, description)| {
@@ -112,7 +112,7 @@ pub fn overlay(focus: &FocusHandle, language: Language, palette: Palette) -> imp
                 .child(div().text_lg().child(Text::ShortcutsTitle.get(language)))
                 .child(
                     div()
-                        .text_color(palette.text_subtle)
+                        .text_color(palette.text_muted)
                         .child(Text::ShortcutsClose.get(language)),
                 ),
         )

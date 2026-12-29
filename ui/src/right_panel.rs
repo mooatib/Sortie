@@ -130,7 +130,7 @@ fn details_toggle(open: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
         .id("toggle-details")
         .debug_selector(|| "toggle-details".into())
         .cursor_pointer()
-        .text_color(palette.text_toggle)
+        .text_color(palette.text_muted)
         .hover(|toggle| toggle.text_color(palette.text_hover))
         .child(format!(
             "{arrow} {}",
@@ -180,7 +180,7 @@ fn info_row(palette: Palette, label: &'static str, value: String) -> Div {
         .flex()
         .flex_col()
         .debug_selector(move || format!("info-{label}"))
-        .child(div().text_color(palette.text_subtle).child(label))
+        .child(div().text_color(palette.text_muted).child(label))
         .child(value)
 }
 

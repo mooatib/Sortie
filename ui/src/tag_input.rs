@@ -8,6 +8,7 @@ use gpui::{
     UnderlineStyle, Window, actions, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
+use crate::controls::{menu_row, popup};
 use crate::i18n::{Language, Text};
 use crate::theme::Palette;
 
@@ -730,7 +731,7 @@ impl Render for TagInput {
         let palette = Palette::current(cx);
         let focused = self.focus_handle.is_focused(window);
         let dropdown = (focused && !self.suggestions.is_empty()).then(|| {
-            let list = div()
+            let list = popup(palette)
                 .debug_selector(|| "tag-suggestions".into())
                 .absolute()
                 .top_full()
@@ -739,20 +740,14 @@ impl Render for TagInput {
                 .mt_1()
                 .flex()
                 .flex_col()
-                .bg(palette.dropdown_bg)
-                .border_1()
-                .border_color(palette.dropdown_border)
+                .p_1()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation()
+                })
                 .children(self.suggestions.iter().enumerate().map(|(ix, name)| {
                     let chosen = name.clone();
-                    div()
-                        .id(ix)
-                        .px_2()
-                        .py_1()
-                        .cursor_pointer()
-                        .when(self.highlight == Some(ix), |item| {
-                            item.bg(palette.selection)
-                        })
-                        .hover(|item| item.bg(palette.button_hover))
+                    menu_row(palette, ix, self.highlight == Some(ix))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, window, cx| {
@@ -760,7 +755,8 @@ impl Render for TagInput {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child(name.clone())
+                        .debug_selector(|| format!("suggestion-{name}"))
+                        .child(div().flex_1().min_w_0().child(name.clone()))
                 }));
             deferred(list)
         });
