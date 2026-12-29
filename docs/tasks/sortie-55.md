@@ -22,10 +22,10 @@ None.
 
 ## Safety checklist
 
-- [ ] No new file operation: no plan, journal or undo change
-- [ ] No filesystem or database I/O added on the UI thread
-- [ ] Tests use temporary directories and the folder-backed fake trash
-- [ ] No `unwrap()` / `expect()` outside tests, no `unsafe`, no comments
+- [x] No new file operation: no plan, journal or undo change
+- [x] No filesystem or database I/O added on the UI thread
+- [x] Tests use temporary directories and the folder-backed fake trash
+- [x] No `unwrap()` / `expect()` outside tests, no `unsafe`, no comments
 
 ## Done when
 
