@@ -57,7 +57,11 @@ CREATE TABLE journal_ops (
 CREATE INDEX journal_ops_by_state ON journal_ops (state);
 ";
 
-const MIGRATIONS: [&str; 3] = [V1, V2, V3];
+const V4: &str = "
+ALTER TABLE folders ADD COLUMN opened_ns INTEGER;
+";
+
+const MIGRATIONS: [&str; 4] = [V1, V2, V3, V4];
 
 pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     for (index, sql) in MIGRATIONS.iter().enumerate() {
@@ -113,7 +117,7 @@ mod tests {
     fn v1_database_migrates_losslessly() {
         let mut conn = v1_database();
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 3);
+        assert_eq!(version(&conn), 4);
         let rows: Vec<(i64, i64, i64, i64, i64, Vec<u8>)> = conn
             .prepare("SELECT id, decision, rating, label, size, quick_hash FROM files ORDER BY id")
             .expect("prepare")
@@ -145,7 +149,7 @@ mod tests {
         let mut conn = v1_database();
         migrate(&mut conn).expect("first");
         migrate(&mut conn).expect("second");
-        assert_eq!(version(&conn), 3);
+        assert_eq!(version(&conn), 4);
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("count");
@@ -168,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_database_migrates_to_v3_and_keeps_its_rows() {
+    fn v2_database_migrates_and_keeps_its_rows() {
         let mut conn = v1_database();
         conn.execute_batch(V2).expect("v2");
         conn.pragma_update(None, "user_version", 2)
@@ -176,7 +180,7 @@ mod tests {
         conn.execute("INSERT INTO tags (name) VALUES ('Sky')", [])
             .expect("tag");
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 3);
+        assert_eq!(version(&conn), 4);
         let files: i64 = conn
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("files");
@@ -195,6 +199,23 @@ mod tests {
             [],
         )
         .expect("op");
+    }
+
+    #[test]
+    fn v3_database_migrates_and_keeps_its_folders() {
+        let mut conn = v1_database();
+        conn.execute_batch(V2).expect("v2");
+        conn.execute_batch(V3).expect("v3");
+        conn.pragma_update(None, "user_version", 3)
+            .expect("version");
+        migrate(&mut conn).expect("migrate");
+        assert_eq!(version(&conn), 4);
+        let folder: (Vec<u8>, Option<i64>) = conn
+            .query_row("SELECT root_path, opened_ns FROM folders", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .expect("folder");
+        assert_eq!(folder, (b"/r".to_vec(), None));
     }
 
     #[test]

@@ -192,6 +192,10 @@ impl ViewerView {
         }
     }
 
+    pub fn zoom_percent(&self) -> Option<u32> {
+        self.zoom.map(|zoom| (zoom * 100.0).round() as u32)
+    }
+
     fn effective_zoom(&self, window: &Window) -> Option<f32> {
         if let Some(zoom) = self.zoom {
             return Some(zoom);
@@ -282,6 +286,7 @@ impl ViewerView {
         let left = (panel.size.width - px(width)) / 2.0 + self.pan.x;
         let top = (panel.size.height - px(height)) / 2.0 + self.pan.y;
         div()
+            .debug_selector(|| "viewer-photo".into())
             .absolute()
             .left(left)
             .top(top)
@@ -297,8 +302,10 @@ impl Render for ViewerView {
         let entity = cx.entity();
         let palette = Palette::current(cx);
         let measure = canvas(
-            move |bounds, _window, cx| {
-                entity.update(cx, |viewer, cx| viewer.record_panel(bounds, cx));
+            move |bounds, window, cx| {
+                window.defer(cx, move |_window, cx| {
+                    entity.update(cx, |viewer, cx| viewer.record_panel(bounds, cx));
+                });
             },
             |_bounds, _state, _window, _cx| {},
         )
@@ -319,6 +326,7 @@ impl Render for ViewerView {
 
         div()
             .id("viewer")
+            .debug_selector(|| "viewer".into())
             .relative()
             .size_full()
             .overflow_hidden()

@@ -23,6 +23,23 @@ pub fn row_of(position: usize, columns: usize) -> usize {
     position / columns.max(1)
 }
 
+pub fn strip_range(cursor: usize, fit: usize, items: usize) -> Range<usize> {
+    let shown = fit.max(1).min(items);
+    let start = cursor.saturating_sub(shown / 2).min(items - shown);
+    start..start + shown
+}
+
+pub fn held_strip_range(start: usize, cursor: usize, fit: usize, items: usize) -> Range<usize> {
+    let shown = fit.max(1).min(items);
+    let start = start.min(items - shown);
+    let held = start..start + shown;
+    if held.contains(&cursor) {
+        held
+    } else {
+        strip_range(cursor, fit, items)
+    }
+}
+
 pub fn step_vertical(position: usize, columns: usize, items: usize, down: bool) -> usize {
     let columns = columns.max(1);
     if items == 0 {
@@ -61,6 +78,26 @@ mod tests {
         assert_eq!(row_items(3, 4, 9), 9..9);
         assert_eq!(row_of(8, 4), 2);
         assert_eq!(row_of(3, 4), 0);
+    }
+
+    #[test]
+    fn strip_centres_the_cursor_and_clamps_at_both_ends() {
+        assert_eq!(strip_range(10, 5, 40), 8..13);
+        assert_eq!(strip_range(0, 5, 40), 0..5);
+        assert_eq!(strip_range(39, 5, 40), 35..40);
+        assert_eq!(strip_range(2, 9, 4), 0..4);
+        assert_eq!(strip_range(0, 5, 0), 0..0);
+        assert_eq!(strip_range(3, 0, 10), 3..4);
+    }
+
+    #[test]
+    fn held_strip_stays_until_the_cursor_leaves_it() {
+        assert_eq!(held_strip_range(8, 12, 5, 40), 8..13);
+        assert_eq!(held_strip_range(8, 13, 5, 40), 11..16);
+        assert_eq!(held_strip_range(8, 7, 5, 40), 5..10);
+        assert_eq!(held_strip_range(38, 39, 5, 40), 35..40);
+        assert_eq!(held_strip_range(8, 2, 5, 4), 0..4);
+        assert_eq!(held_strip_range(3, 0, 5, 0), 0..0);
     }
 
     #[test]

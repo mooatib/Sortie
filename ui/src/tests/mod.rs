@@ -12,10 +12,13 @@ use crate::trash::install_trash;
 use crate::{SortieWindow, bind_keys};
 
 mod decisions;
+mod folder_menu;
 mod grid;
 mod grid_header;
+mod layout;
 mod overlays;
 mod process;
+mod redesign;
 mod selection;
 mod sorting;
 

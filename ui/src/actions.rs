@@ -9,6 +9,7 @@ actions!(
         SelectDown,
         SelectUp,
         ToggleGrid,
+        OpenPhoto,
         MarkKeep,
         MarkReject,
         MarkUndecided,
@@ -35,6 +36,10 @@ actions!(
         SortBySize,
         SortByType,
         ToggleSubfolders,
+        ToggleFolderMenu,
+        NextFolderChoice,
+        PreviousFolderChoice,
+        ConfirmFolderChoice,
         ZoomToActual,
         FitToPanel,
         ZoomIn,
@@ -46,5 +51,6 @@ actions!(
         ToggleTheme,
         RunProcess,
         UndoLastRun,
+        UndoEdit,
     ]
 );

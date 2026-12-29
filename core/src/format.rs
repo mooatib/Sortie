@@ -46,6 +46,16 @@ pub fn format_timestamp(time: Option<SystemTime>) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
+pub fn format_capture_time(exif: &str) -> String {
+    match exif.split_once(' ') {
+        Some((date, time)) => {
+            let minutes = time.rsplit_once(':').map_or(time, |(minutes, _)| minutes);
+            format!("{} {minutes}", date.replace(':', "-"))
+        }
+        None => exif.replace(':', "-"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -85,5 +95,14 @@ mod tests {
         assert_eq!(format_timestamp(None), "—");
         let before = SystemTime::UNIX_EPOCH - Duration::from_secs(10);
         assert_eq!(format_timestamp(Some(before)), "—");
+    }
+
+    #[test]
+    fn capture_time_drops_seconds_and_uses_dashes() {
+        assert_eq!(
+            format_capture_time("2026:10:09 17:14:08"),
+            "2026-10-09 17:14"
+        );
+        assert_eq!(format_capture_time("2026:10:09"), "2026-10-09");
     }
 }

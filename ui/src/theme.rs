@@ -106,8 +106,8 @@ impl Palette {
             button_bg: opaque(0x2d2d2d),
             button_hover: opaque(0x3a3a3a),
             primary_bg: opaque(0x2d6a3d),
-            selection: opaque(0x2d4f7c),
-            cursor: opaque(0x3a6199),
+            selection: opaque(0x233f66),
+            cursor: opaque(0x2a4872),
             divider: opaque(0x333333),
             tile_border: opaque(0x2a2a2a),
             tile_border_cursor: opaque(0x9cc8ff),
@@ -116,23 +116,23 @@ impl Palette {
             accent: opaque(0x4a86d0),
             text: opaque(0xdddddd),
             text_hover: opaque(0xffffff),
-            text_muted: opaque(0x999999),
+            text_muted: opaque(0xb8b8b8),
             text_subtle: opaque(0x888888),
             text_dim: opaque(0x777777),
             text_secondary: opaque(0xaaaaaa),
             text_toggle: opaque(0xbbbbbb),
-            text_tags: opaque(0x9aa7b8),
+            text_tags: opaque(0xb7c3d2),
             placeholder: hsla(0., 0., 0.6, 0.6),
             caret: opaque(0x7fb2ff),
             text_selection: translucent(0x4a86d066),
             warning: opaque(0xe0a030),
             warning_unread: opaque(0xe0a040),
-            rating: opaque(0xe0b030),
+            rating: opaque(0xe6ba40),
             error: opaque(0xe06060),
             operation_label: opaque(0x88aacc),
-            decision_keep: opaque(0x58b368),
-            decision_reject: opaque(0xd96c6c),
-            decision_undecided: opaque(0x777777),
+            decision_keep: opaque(0x74cf86),
+            decision_reject: opaque(0xf5a0a0),
+            decision_undecided: opaque(0xb8b8b8),
             label_red: opaque(0xd9534f),
             label_yellow: opaque(0xe0b030),
             label_green: opaque(0x58b368),
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn dark_palette_matches_the_original_literals() {
+    fn dark_palette_matches_the_expected_literals() {
         let p = Palette::for_mode(Mode::Dark);
         let expected = [
             (p.root_bg, 0x1e1e1e),
@@ -230,8 +230,8 @@ mod tests {
             (p.button_bg, 0x2d2d2d),
             (p.button_hover, 0x3a3a3a),
             (p.primary_bg, 0x2d6a3d),
-            (p.selection, 0x2d4f7c),
-            (p.cursor, 0x3a6199),
+            (p.selection, 0x233f66),
+            (p.cursor, 0x2a4872),
             (p.divider, 0x333333),
             (p.tile_border, 0x2a2a2a),
             (p.tile_border_cursor, 0x9cc8ff),
@@ -240,21 +240,21 @@ mod tests {
             (p.accent, 0x4a86d0),
             (p.text, 0xdddddd),
             (p.text_hover, 0xffffff),
-            (p.text_muted, 0x999999),
+            (p.text_muted, 0xb8b8b8),
             (p.text_subtle, 0x888888),
             (p.text_dim, 0x777777),
             (p.text_secondary, 0xaaaaaa),
             (p.text_toggle, 0xbbbbbb),
-            (p.text_tags, 0x9aa7b8),
+            (p.text_tags, 0xb7c3d2),
             (p.caret, 0x7fb2ff),
             (p.warning, 0xe0a030),
             (p.warning_unread, 0xe0a040),
-            (p.rating, 0xe0b030),
+            (p.rating, 0xe6ba40),
             (p.error, 0xe06060),
             (p.operation_label, 0x88aacc),
-            (p.decision_keep, 0x58b368),
-            (p.decision_reject, 0xd96c6c),
-            (p.decision_undecided, 0x777777),
+            (p.decision_keep, 0x74cf86),
+            (p.decision_reject, 0xf5a0a0),
+            (p.decision_undecided, 0xb8b8b8),
             (p.label_red, 0xd9534f),
             (p.label_yellow, 0xe0b030),
             (p.label_green, 0x58b368),
@@ -321,6 +321,38 @@ mod tests {
             for background in [p.root_bg, p.well_bg, p.selection, p.cursor, p.chip_bg] {
                 let ratio = contrast(color, background);
                 assert!(ratio >= 4.5, "{name} contrast {ratio:.2} is below 4.5");
+            }
+        }
+    }
+
+    #[test]
+    fn dark_text_colours_are_readable_on_dark_backgrounds() {
+        let p = Palette::for_mode(Mode::Dark);
+        let texts = [
+            ("text", p.text),
+            ("text_hover", p.text_hover),
+            ("text_muted", p.text_muted),
+            ("text_tags", p.text_tags),
+            ("rating", p.rating),
+            ("decision_keep", p.decision_keep),
+            ("decision_reject", p.decision_reject),
+            ("decision_undecided", p.decision_undecided),
+        ];
+        let backgrounds = [
+            ("root_bg", p.root_bg),
+            ("well_bg", p.well_bg),
+            ("button_bg", p.button_bg),
+            ("button_hover", p.button_hover),
+            ("selection", p.selection),
+            ("cursor", p.cursor),
+        ];
+        for (name, color) in texts {
+            for (background_name, background) in backgrounds {
+                let ratio = contrast(color, background);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} on {background_name} contrast {ratio:.2} is below 4.5"
+                );
             }
         }
     }

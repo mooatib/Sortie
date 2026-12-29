@@ -1,11 +1,13 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, PathPromptOptions, Subscription, Task, Window, div,
-    prelude::*, px,
+    ClickEvent, Context, Div, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
+    Subscription, Task, Window, div, prelude::*, px,
 };
-use sortie_core::db::{self, load::pair_rows, load::states_for, writer::write_changes};
+use sortie_core::db::{
+    self, DbError, load::pair_rows, load::states_for, recent::record_opened, writer::write_changes,
+};
 use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
@@ -14,28 +16,27 @@ use sortie_core::{
 
 use crate::actions::{
     ClearLabel, CloseShortcutHelp, ExtendDown, ExtendNext, ExtendPrevious, ExtendUp, FitToPanel,
-    FocusTagInput, MarkKeep, MarkReject, MarkUndecided, OpenFolder, SelectAll, SelectDown,
-    SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple, SetLabelRed,
-    SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4, SetRating5,
-    ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleGrid,
-    ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, ZoomIn, ZoomOut, ZoomToActual,
+    FocusTagInput, MarkKeep, MarkReject, MarkUndecided, OpenFolder, OpenPhoto, SelectAll,
+    SelectDown, SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple,
+    SetLabelRed, SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4,
+    SetRating5, ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleFolderMenu,
+    ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit, ZoomIn, ZoomOut,
+    ZoomToActual,
 };
-use crate::file_list::{FileListView, SelectionChanged, ViewMode};
+use crate::controls::primary_button;
+use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMode};
+use crate::folder_menu::{FolderChoice, FolderMenu};
 use crate::i18n::{Language, Text, fill};
 use crate::process_panel::{CloseRequested, ProcessPanel, SourcesChanged};
 use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::theme::{Mode, Palette};
 use crate::viewer::ViewerView;
-use crate::{left_panel, right_panel};
+use crate::{decision_bar, filter_row, right_panel, top_bar};
 
 const FLUSH_DELAY: Duration = Duration::from_millis(500);
 
 const PREFETCH_RADIUS: usize = 1;
-
-const LIST_STRIP_HEIGHT: f32 = 240.0;
-
-const GRID_STRIP_HEIGHT: f32 = 300.0;
 
 pub struct SortieWindow {
     folder: Option<PathBuf>,
@@ -56,6 +57,9 @@ pub struct SortieWindow {
     info_generation: u64,
     pub(crate) process: Option<Entity<ProcessPanel>>,
     pub(crate) shortcut_help: bool,
+    folder_menu: Option<Entity<FolderMenu>>,
+    filters_open: bool,
+    details_open: bool,
     shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
     _quit_hook: Subscription,
@@ -163,6 +167,9 @@ impl SortieWindow {
             info_generation: 0,
             process: None,
             shortcut_help: false,
+            folder_menu: None,
+            filters_open: false,
+            details_open: false,
             shortcut_help_focus: cx.focus_handle(),
             focus,
             _quit_hook: quit_hook,
@@ -173,7 +180,7 @@ impl SortieWindow {
         }
     }
 
-    fn show_process(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_process(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(root), None) = (self.folder.clone(), &self.process) else {
             return;
         };
@@ -209,7 +216,7 @@ impl SortieWindow {
         cx.notify();
     }
 
-    fn toggle_shortcut_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_shortcut_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shortcut_help {
             self.close_shortcut_help(window, cx);
         } else {
@@ -271,6 +278,7 @@ impl SortieWindow {
         if self.picker_open {
             return;
         }
+        self.close_folder_menu(window, cx);
         self.picker_open = true;
         let language = Language::current(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -308,6 +316,10 @@ impl SortieWindow {
 
     pub fn toggle_subfolders(&mut self, cx: &mut Context<Self>) {
         self.include_subfolders = !self.include_subfolders;
+        let include = self.include_subfolders;
+        if let Some(menu) = &self.folder_menu {
+            menu.update(cx, |menu, cx| menu.set_include_subfolders(include, cx));
+        }
         if let Some(folder) = self.folder.clone() {
             self.start_scan(folder, cx);
         } else {
@@ -315,7 +327,78 @@ impl SortieWindow {
         }
     }
 
-    fn mark(&mut self, decision: Decision, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_menu.is_some() {
+            self.close_folder_menu(window, cx);
+            return;
+        }
+        let folder = self.folder.clone();
+        let include = self.include_subfolders;
+        let db_path = self.db_path.clone();
+        let menu = cx.new(|cx| FolderMenu::new(folder, include, db_path, cx));
+        cx.subscribe_in(
+            &menu,
+            window,
+            |this, _menu, choice: &FolderChoice, window, cx| match choice {
+                FolderChoice::Browse => this.open_folder(window, cx),
+                FolderChoice::ToggleSubfolders => this.toggle_subfolders(cx),
+                FolderChoice::Recent(folder) => {
+                    this.close_folder_menu(window, cx);
+                    this.open_path(folder.clone(), cx);
+                }
+            },
+        )
+        .detach();
+        let handle = menu.focus_handle(cx);
+        window.focus(&handle, cx);
+        self.folder_menu = Some(menu);
+        cx.notify();
+    }
+
+    fn close_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_menu.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_filters(&mut self, cx: &mut Context<Self>) {
+        self.filters_open = !self.filters_open;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.details_open = !self.details_open;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = Mode::current(cx).toggled();
+        cx.set_global(next);
+        cx.notify();
+    }
+
+    pub(crate) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        self.list
+            .update(cx, |list, cx| list.set_view_mode(mode, cx));
+        cx.notify();
+    }
+
+    fn zoom(&mut self, closer: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match (self.list.read(cx).view_mode(), closer) {
+            (ViewMode::Photo, true) => self
+                .viewer
+                .update(cx, |viewer, cx| viewer.zoom_in(window, cx)),
+            (ViewMode::Photo, false) => self
+                .viewer
+                .update(cx, |viewer, cx| viewer.zoom_out(window, cx)),
+            (ViewMode::Grid, true) => self.list.update(cx, |list, cx| list.enlarge_tiles(cx)),
+            (ViewMode::Grid, false) => self.list.update(cx, |list, cx| list.shrink_tiles(cx)),
+            (ViewMode::List, _) => {}
+        }
+    }
+
+    pub(crate) fn mark(&mut self, decision: Decision, cx: &mut Context<Self>) {
         let changed = self
             .list
             .update(cx, |list, cx| list.mark_selected(decision, cx));
@@ -324,17 +407,17 @@ impl SortieWindow {
         }
     }
 
-    fn set_rating(&mut self, stars: u8, cx: &mut Context<Self>) {
+    pub(crate) fn set_rating(&mut self, stars: u8, cx: &mut Context<Self>) {
         let Ok(rating) = Rating::new(stars) else {
             return;
         };
-        let changed = self.list.update(cx, |list, cx| {
-            list.edit_selection(cx, |session, rows| session.set_rating_many(rows, rating))
-        });
-        self.after_edit(changed, cx);
+        let changed = self
+            .list
+            .update(cx, |list, cx| list.rate_selected(rating, cx));
+        self.after_edit(usize::from(changed), cx);
     }
 
-    fn set_label(&mut self, label: Label, cx: &mut Context<Self>) {
+    pub(crate) fn set_label(&mut self, label: Label, cx: &mut Context<Self>) {
         let changed = self.list.update(cx, |list, cx| {
             list.edit_selection(cx, |session, rows| session.set_label_many(rows, label))
         });
@@ -368,6 +451,11 @@ impl SortieWindow {
         self.after_edit(changed, cx);
     }
 
+    fn undo_edit(&mut self, cx: &mut Context<Self>) {
+        let changed = self.list.update(cx, |list, cx| list.undo_edit(cx));
+        self.after_edit(usize::from(changed), cx);
+    }
+
     fn after_edit(&mut self, changed: usize, cx: &mut Context<Self>) {
         if changed > 0 {
             self.schedule_save(cx);
@@ -378,11 +466,14 @@ impl SortieWindow {
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let prefix = self.tag_input.read(cx).text().to_string();
-        let suggestions = self
-            .list
-            .read(cx)
-            .session()
-            .tag_suggestions(&prefix, MAX_SUGGESTIONS);
+        let suggestions = if prefix.trim().is_empty() {
+            Vec::new()
+        } else {
+            self.list
+                .read(cx)
+                .session()
+                .tag_suggestions(&prefix, MAX_SUGGESTIONS)
+        };
         self.tag_input
             .update(cx, |input, cx| input.set_suggestions(suggestions, cx));
     }
@@ -428,6 +519,11 @@ impl SortieWindow {
                         && let Err(message) = save_changes(db, &previous_root, &pending)
                     {
                         save_error = Some(message);
+                    }
+                    if let Some(db) = db_path.as_deref()
+                        && let Err(message) = remember_folder(db, &folder)
+                    {
+                        eprintln!("could not remember the opened folder: {message}");
                     }
                     let mut result = scan(&folder, options, &cancel);
                     if result.cancelled {
@@ -568,12 +664,16 @@ impl SortieWindow {
         self.folder.as_ref()
     }
 
-    pub(crate) fn include_subfolders(&self) -> bool {
-        self.include_subfolders
+    pub(crate) fn folder_menu(&self) -> Option<&Entity<FolderMenu>> {
+        self.folder_menu.as_ref()
     }
 
     pub(crate) fn scanning(&self) -> bool {
         self.scanning
+    }
+
+    pub(crate) fn filters_open(&self) -> bool {
+        self.filters_open
     }
 
     pub(crate) fn error_count(&self) -> usize {
@@ -611,29 +711,165 @@ fn save_changes(
     write_changes(&mut conn, root, changes).map_err(|e| e.to_string())
 }
 
-impl Render for SortieWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = Language::current(cx);
+fn remember_folder(db_path: &std::path::Path, folder: &std::path::Path) -> Result<(), DbError> {
+    let conn = db::open(db_path)?;
+    record_opened(&conn, folder, SystemTime::now())
+}
+
+impl SortieWindow {
+    fn folder_menu_backdrop(&self, cx: &mut Context<Self>) -> Div {
+        div().absolute().size_full().occlude().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, window, cx| {
+                this.close_folder_menu(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    fn welcome(&self, cx: &mut Context<Self>) -> Div {
         let palette = Palette::current(cx);
-        let (selected, summary) = {
+        let language = Language::current(cx);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .bg(palette.well_bg)
+            .child(div().text_xl().child(Text::WelcomeTitle.get(language)))
+            .child(
+                div()
+                    .max_w(px(420.))
+                    .text_center()
+                    .text_color(palette.text_muted)
+                    .child(Text::WelcomeHint.get(language)),
+            )
+            .child(
+                primary_button(palette, "welcome-open")
+                    .debug_selector(|| "welcome-open".into())
+                    .px_4()
+                    .py_2()
+                    .text_base()
+                    .child(Text::OpenFolderButton.get(language))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_folder(window, cx);
+                    })),
+            )
+    }
+
+    fn photo_place(&self, cx: &Context<Self>) -> Option<String> {
+        let language = Language::current(cx);
+        let list = self.list.read(cx);
+        let position = list.position()? + 1;
+        let zoom = match self.viewer.read(cx).zoom_percent() {
+            Some(percent) => format!("{percent}%"),
+            None => Text::ZoomFit.get(language).to_string(),
+        };
+        let place = fill(
+            Text::PhotoPosition.get(language),
+            &[
+                ("position", &position.to_string()),
+                ("total", &list.visible_count().to_string()),
+            ],
+        );
+        Some(format!("{place} · {zoom}"))
+    }
+
+    fn photo(&self, cx: &mut Context<Self>) -> Div {
+        let palette = Palette::current(cx);
+        let language = Language::current(cx);
+        let mark = match self.list.read(cx).selected().map(|row| row.decision) {
+            Some(Decision::Keep) => Some((Text::DecisionKeep, palette.decision_keep)),
+            Some(Decision::Reject) => Some((Text::DecisionReject, palette.decision_reject)),
+            Some(Decision::Undecided) | None => None,
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(self.viewer.clone())
+            .children(mark.map(|(text, color)| {
+                photo_note(palette)
+                    .left_2()
+                    .text_color(color)
+                    .child(text.get(language))
+            }))
+            .children(self.photo_place(cx).map(|place| {
+                photo_note(palette)
+                    .right_2()
+                    .text_color(palette.text_secondary)
+                    .child(place)
+            }))
+    }
+
+    fn browser(&self, cx: &mut Context<Self>) -> Div {
+        let palette = Palette::current(cx);
+        let (selected, summary, mode) = {
             let list = self.list.read(cx);
-            (list.selected().cloned(), list.selection_summary())
+            (
+                list.selected().cloned(),
+                list.selection_summary(),
+                list.view_mode(),
+            )
         };
         let info = self
             .info
             .as_ref()
             .filter(|(path, _)| selected.as_ref().is_some_and(|row| &row.entry.path == path))
             .map(|(_, metadata)| metadata);
-        let strip_height = match self.list.read(cx).view_mode() {
-            ViewMode::List => LIST_STRIP_HEIGHT,
-            ViewMode::Grid => GRID_STRIP_HEIGHT,
+        let centre = div().flex_1().h_full().min_w_0().flex().flex_col();
+        let bar = decision_bar::render(&summary, cx);
+        let centre = match mode {
+            ViewMode::Photo => centre.child(self.photo(cx)).child(bar).child(
+                div()
+                    .h(px(FILMSTRIP_HEIGHT))
+                    .w_full()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(palette.divider)
+                    .child(self.list.clone()),
+            ),
+            ViewMode::Grid | ViewMode::List => centre
+                .child(div().flex_1().min_h_0().child(self.list.clone()))
+                .child(bar),
         };
+        let details_open = self.details_open;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_row()
+            .child(centre)
+            .children(selected.map(|row| {
+                right_panel::render(&row, &summary, info, details_open, &self.tag_input, cx)
+            }))
+    }
+}
+
+fn photo_note(palette: Palette) -> Div {
+    div()
+        .absolute()
+        .top_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .bg(palette.overlay_bg)
+}
+
+impl Render for SortieWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = Language::current(cx);
+        let palette = Palette::current(cx);
         div()
             .id("sortie-window")
             .key_context("SortieWindow")
             .track_focus(&self.focus)
             .flex()
-            .flex_row()
+            .flex_col()
             .size_full()
             .bg(palette.root_bg)
             .text_color(palette.text)
@@ -652,10 +888,14 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &ToggleSubfolders, _window, cx| {
                 this.toggle_subfolders(cx);
             }))
-            .on_action(cx.listener(|_this, _: &ToggleTheme, _window, cx| {
-                let next = Mode::current(cx).toggled();
-                cx.set_global(next);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ToggleFolderMenu, window, cx| {
+                this.toggle_folder_menu(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
+                this.toggle_theme(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenPhoto, _window, cx| {
+                this.set_view_mode(ViewMode::Photo, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _window, cx| {
                 this.list.update(cx, |list, cx| list.select_next(cx));
@@ -712,8 +952,10 @@ impl Render for SortieWindow {
                 this.set_label(Label::None, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusTagInput, window, cx| {
-                let handle = this.tag_input.focus_handle(cx);
-                window.focus(&handle, cx);
+                if this.list.read(cx).selected().is_some() {
+                    let handle = this.tag_input.focus_handle(cx);
+                    window.focus(&handle, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &MarkKeep, _window, cx| {
                 this.mark(Decision::Keep, cx);
@@ -724,6 +966,7 @@ impl Render for SortieWindow {
             .on_action(cx.listener(|this, _: &MarkUndecided, _window, cx| {
                 this.mark(Decision::Undecided, cx);
             }))
+            .on_action(cx.listener(|this, _: &UndoEdit, _window, cx| this.undo_edit(cx)))
             .on_action(cx.listener(|this, _: &SortByName, _window, cx| {
                 this.sort_by(SortKey::Name, cx);
             }))
@@ -744,38 +987,23 @@ impl Render for SortieWindow {
                 this.viewer.update(cx, |viewer, cx| viewer.fit_to_panel(cx));
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
-                this.viewer
-                    .update(cx, |viewer, cx| viewer.zoom_in(window, cx));
+                this.zoom(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
-                this.viewer
-                    .update(cx, |viewer, cx| viewer.zoom_out(window, cx));
+                this.zoom(false, window, cx);
             }))
-            .child(left_panel::render(self, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().flex_1().min_h_0().child(self.viewer.clone()))
-                    .child(
-                        div()
-                            .h(px(strip_height))
-                            .w_full()
-                            .border_t_1()
-                            .border_color(palette.divider)
-                            .child(self.list.clone()),
-                    ),
-            )
-            .child(right_panel::render(
-                selected,
-                summary,
-                info,
-                &self.tag_input,
-                cx,
-            ))
+            .child(top_bar::render(self, cx))
+            .when(self.folder.is_some() && self.filters_open, |root| {
+                root.child(filter_row::render(self, cx))
+            })
+            .children(top_bar::notices(self, cx))
+            .child(match self.folder {
+                Some(_) => self.browser(cx),
+                None => self.welcome(cx),
+            })
+            .when(self.folder_menu.is_some(), |root| {
+                root.child(self.folder_menu_backdrop(cx))
+            })
             .children(self.process.clone())
             .when(self.shortcut_help, |root| {
                 root.child(shortcut_help::overlay(

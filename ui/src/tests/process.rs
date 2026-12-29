@@ -282,7 +282,6 @@ fn broken_sidecar_is_listed_apart_from_skipped_files(cx: &mut TestAppContext) {
     let (_view, vcx) = open_window(cx, &fx);
 
     vcx.simulate_keystrokes("3");
-    vcx.simulate_keystrokes("p");
     settle(vcx);
 
     vcx.simulate_keystrokes("secondary-e");

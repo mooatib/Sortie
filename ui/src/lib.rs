@@ -1,13 +1,17 @@
 mod actions;
+mod controls;
+mod decision_bar;
 mod file_list;
+mod filter_row;
+mod folder_menu;
 mod i18n;
 mod job_counter;
-mod left_panel;
 mod process_panel;
 mod right_panel;
 mod shortcut_help;
 mod tag_input;
 mod theme;
+mod top_bar;
 mod trash;
 mod viewer;
 mod workspace;
@@ -40,7 +44,8 @@ macro_rules! mod_key {
 #[cfg(test)]
 mod tests;
 
-const WINDOW_CONTEXT: &str = "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp";
+const WINDOW_CONTEXT: &str =
+    "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp && !FolderMenu";
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
@@ -50,6 +55,7 @@ pub fn bind_keys(cx: &mut App) {
             OpenFolder,
             Some("SortieWindow && !ShortcutHelp"),
         ),
+        KeyBinding::new("o", ToggleFolderMenu, context),
         KeyBinding::new("down", SelectDown, context),
         KeyBinding::new("up", SelectUp, context),
         KeyBinding::new("right", SelectNext, context),
@@ -60,6 +66,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-left", ExtendPrevious, context),
         KeyBinding::new(mod_key!("a"), SelectAll, context),
         KeyBinding::new("g", ToggleGrid, context),
+        KeyBinding::new("enter", OpenPhoto, context),
         KeyBinding::new("z", ZoomToActual, context),
         KeyBinding::new("f", FitToPanel, context),
         KeyBinding::new("=", ZoomIn, context),
@@ -80,6 +87,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(mod_key!("9"), SetLabelPurple, context),
         KeyBinding::new("l", ClearLabel, context),
         KeyBinding::new("t", FocusTagInput, context),
+        KeyBinding::new(mod_key!("z"), UndoEdit, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
         KeyBinding::new(mod_key!("t"), ToggleTheme, context),
         KeyBinding::new("?", ToggleShortcutHelp, context),
@@ -101,6 +109,14 @@ pub fn bind_keys(cx: &mut App) {
         ),
         KeyBinding::new(mod_key!("z"), UndoLastRun, Some(process_panel::KEY_CONTEXT)),
     ]);
+    let menu_context = Some(folder_menu::KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("o", ToggleFolderMenu, menu_context),
+        KeyBinding::new("escape", ToggleFolderMenu, menu_context),
+        KeyBinding::new("down", NextFolderChoice, menu_context),
+        KeyBinding::new("up", PreviousFolderChoice, menu_context),
+        KeyBinding::new("enter", ConfirmFolderChoice, menu_context),
+    ]);
     let tag_context = Some(tag_input::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("enter", tag_input::Submit, tag_context),
@@ -119,5 +135,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(mod_key!("v"), tag_input::Paste, tag_context),
         KeyBinding::new(mod_key!("x"), tag_input::Cut, tag_context),
         KeyBinding::new(mod_key!("c"), tag_input::Copy, tag_context),
+        KeyBinding::new(mod_key!("z"), UndoEdit, Some(tag_input::EMPTY_KEY_CONTEXT)),
     ]);
 }

@@ -1,0 +1,244 @@
+use gpui::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
+use sortie_core::Filter;
+
+use super::{Fixture, open_window, settle};
+use crate::SortieWindow;
+use crate::file_list::FileListView;
+
+fn centre(vcx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+    vcx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is laid out"))
+        .center()
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let position = centre(vcx, selector);
+    vcx.simulate_click(position, Modifiers::none());
+    settle(vcx);
+}
+
+fn double_click(vcx: &mut VisualTestContext, position: Point<Pixels>) {
+    for click_count in 1..=2 {
+        vcx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        settle(vcx);
+    }
+}
+
+fn file_list(view: &Entity<SortieWindow>, vcx: &mut VisualTestContext) -> Entity<FileListView> {
+    view.read_with(vcx, |this, _| this.list().clone())
+}
+
+fn position(list: &Entity<FileListView>, vcx: &mut VisualTestContext) -> Option<usize> {
+    list.read_with(vcx, |list, _| list.position())
+}
+
+fn selected_tags(list: &Entity<FileListView>, vcx: &mut VisualTestContext) -> usize {
+    list.read_with(vcx, |list, _| {
+        list.selected().map_or(0, |row| row.tags.len())
+    })
+}
+
+fn type_tag(vcx: &mut VisualTestContext, name: &str) {
+    vcx.simulate_keystrokes("t");
+    vcx.simulate_input(name);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+}
+
+fn open_long_filmstrip<'a>(
+    cx: &'a mut TestAppContext,
+    fx: &Fixture,
+) -> (Entity<FileListView>, &'a mut VisualTestContext) {
+    let (view, vcx) = open_window(cx, fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    vcx.simulate_keystrokes(&["right"; 20].join(" "));
+    settle(vcx);
+    let list = file_list(&view, vcx);
+    assert_eq!(position(&list, vcx), Some(20));
+    (list, vcx)
+}
+
+fn forty_files() -> Fixture {
+    let names: Vec<String> = (0..40).map(|ix| format!("{ix:02}.jpg")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    Fixture::new(&names)
+}
+
+#[gpui::test]
+fn undo_works_right_after_adding_a_tag(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    type_tag(vcx, "beach");
+    assert_eq!(selected_tags(&list, vcx), 1);
+    vcx.simulate_keystrokes("secondary-z");
+    settle(vcx);
+    assert_eq!(selected_tags(&list, vcx), 0);
+}
+
+#[gpui::test]
+fn undo_leaves_files_alone_while_a_tag_is_being_typed(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    type_tag(vcx, "beach");
+    vcx.simulate_input("sun");
+    vcx.simulate_keystrokes("secondary-z");
+    settle(vcx);
+    assert_eq!(selected_tags(&list, vcx), 1);
+}
+
+#[gpui::test]
+fn suggestions_show_only_while_typing(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    type_tag(vcx, "beach");
+    assert!(vcx.debug_bounds("chip-beach").is_some());
+    assert!(vcx.debug_bounds("tag-suggestions").is_none());
+    vcx.simulate_keystrokes("escape down t down enter");
+    settle(vcx);
+    assert_eq!(selected_tags(&list, vcx), 0);
+    vcx.simulate_input("be");
+    settle(vcx);
+    assert!(vcx.debug_bounds("tag-suggestions").is_some());
+    vcx.simulate_keystrokes("down enter");
+    settle(vcx);
+    assert_eq!(selected_tags(&list, vcx), 1);
+    assert!(vcx.debug_bounds("tag-suggestions").is_none());
+}
+
+#[gpui::test]
+fn every_tag_of_a_selection_can_be_scrolled_into_view(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(900.), px(420.)));
+    vcx.simulate_keystrokes("shift-right");
+    file_list(&view, vcx).update(vcx, |list, cx| {
+        list.edit_selection(cx, |session, rows| {
+            (0..60)
+                .map(|ix| {
+                    session
+                        .add_tag_many(rows, &format!("holiday-{ix:02}"))
+                        .expect("valid tag")
+                })
+                .sum()
+        })
+    });
+    settle(vcx);
+    let below = centre(vcx, "chip-holiday-59");
+    assert!(below.y > px(420.));
+    let panel = vcx.debug_bounds("file-info").expect("panel body is shown");
+    assert!(panel.bottom() <= px(420.));
+    vcx.simulate_event(ScrollEvent {
+        position: panel.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    settle(vcx);
+    let last = vcx
+        .debug_bounds("chip-holiday-59")
+        .expect("last chip is laid out");
+    assert!(last.top() >= panel.top());
+    assert!(last.bottom() <= panel.bottom());
+}
+
+#[gpui::test]
+fn active_tag_filter_stays_visible_without_tagged_files(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    settle(vcx);
+    click(vcx, "toggle-filters");
+    assert!(vcx.debug_bounds("filter-tag-any").is_none());
+    let beach = Filter::default().with_tag(Some("beach".to_string()));
+    view.update(vcx, |this, cx| this.set_filter(beach, cx));
+    settle(vcx);
+    assert_eq!(list.read_with(vcx, |list, _| list.visible_count()), 0);
+    assert!(vcx.debug_bounds("filter-tag-named-beach").is_some());
+    click(vcx, "filter-tag-any");
+    assert_eq!(list.read_with(vcx, |list, _| list.visible_count()), 2);
+}
+
+#[gpui::test]
+fn a_tag_named_any_can_be_filtered(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    let list = file_list(&view, vcx);
+    type_tag(vcx, "Any");
+    vcx.simulate_keystrokes("escape");
+    click(vcx, "toggle-filters");
+    click(vcx, "filter-tag-named-Any");
+    assert_eq!(list.read_with(vcx, |list, _| list.visible_count()), 1);
+}
+
+#[gpui::test]
+fn double_clicking_the_filmstrip_keeps_the_clicked_photo(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    let tile = centre(vcx, "film-22");
+    double_click(vcx, tile);
+    assert_eq!(position(&list, vcx), Some(22));
+    assert_eq!(centre(vcx, "film-22"), tile);
+}
+
+#[gpui::test]
+fn ctrl_and_shift_clicks_do_not_move_the_filmstrip(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    let tile = centre(vcx, "film-22");
+    let secondary = vcx.update(|_, cx| Modifiers::secondary_key(cx));
+    vcx.simulate_click(tile, secondary);
+    settle(vcx);
+    assert_eq!(centre(vcx, "film-22"), tile);
+    let earlier = centre(vcx, "film-18");
+    vcx.simulate_click(earlier, Modifiers::shift());
+    settle(vcx);
+    assert_eq!(centre(vcx, "film-22"), tile);
+    assert!(list.read_with(vcx, |list, _| list.selection_summary().count) > 1);
+}
+
+#[gpui::test]
+fn arrow_keys_centre_the_filmstrip_again_after_a_click(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    let middle = centre(vcx, "film-20");
+    click(vcx, "film-22");
+    vcx.simulate_keystrokes("right");
+    settle(vcx);
+    assert_eq!(position(&list, vcx), Some(23));
+    assert_eq!(centre(vcx, "film-23"), middle);
+}
+
+#[gpui::test]
+fn mixed_values_are_named_in_the_decision_bar(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_keystrokes("6 5 x up up");
+    settle(vcx);
+    let notes = ["mixed-decision", "mixed-rating", "mixed-label"];
+    for note in notes {
+        assert!(vcx.debug_bounds(note).is_none(), "{note} on one file");
+    }
+    vcx.simulate_keystrokes("shift-right");
+    settle(vcx);
+    for note in notes {
+        assert!(vcx.debug_bounds(note).is_some(), "{note} on two files");
+    }
+}
