@@ -1,5 +1,6 @@
 pub mod date;
 pub mod pattern;
+pub mod preview;
 
 mod collide;
 mod sidecar;
@@ -14,6 +15,7 @@ use crate::tags::{Label, Rating, TagSet};
 
 pub use date::CivilDate;
 pub use pattern::{FolderPattern, PatternError, PatternInput};
+pub use preview::{Anchor, DestinationGroup, PlanPreview, PreviewRow, path_within};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Strategy {

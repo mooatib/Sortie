@@ -29,9 +29,10 @@ pub use journal::{
 };
 pub use metadata::{Metadata, read_metadata};
 pub use plan::{
-    CivilDate, FolderPattern, OpKind, OperationPlan, OutputSettings, PatternError, PatternInput,
-    PlanError, PlanItem, PlannedOp, PlannedSidecar, SidecarBase, SkipReason, Skipped, Strategy,
-    build_plan, items_at, keep_items, reject_items,
+    Anchor, CivilDate, DestinationGroup, FolderPattern, OpKind, OperationPlan, OutputSettings,
+    PatternError, PatternInput, PlanError, PlanItem, PlanPreview, PlannedOp, PlannedSidecar,
+    PreviewRow, SidecarBase, SkipReason, Skipped, Strategy, build_plan, items_at, keep_items,
+    path_within, reject_items,
 };
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
