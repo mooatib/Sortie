@@ -242,3 +242,28 @@ fn mixed_values_are_named_in_the_decision_bar(cx: &mut TestAppContext) {
         assert!(vcx.debug_bounds(note).is_some(), "{note} on two files");
     }
 }
+
+#[gpui::test]
+fn a_filter_with_matches_selects_a_file_after_an_empty_one(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    let list = file_list(&view, vcx);
+    let selected =
+        |vcx: &mut VisualTestContext| list.read_with(vcx, |list, _| list.selected_path());
+
+    click(vcx, "count-keep");
+    assert_eq!(selected(vcx), None);
+    assert!(vcx.debug_bounds("film-0").is_none());
+    click(vcx, "count-all");
+    assert_eq!(selected(vcx), Some(fx.photos.join("a.jpg")));
+    assert!(vcx.debug_bounds("film-0").is_some());
+
+    vcx.simulate_keystrokes("p");
+    settle(vcx);
+    click(vcx, "count-reject");
+    assert_eq!(selected(vcx), None);
+    click(vcx, "count-undecided");
+    assert_eq!(selected(vcx), Some(fx.photos.join("b.jpg")));
+    assert!(vcx.debug_bounds("film-0").is_some());
+}

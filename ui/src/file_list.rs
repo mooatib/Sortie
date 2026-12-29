@@ -546,11 +546,10 @@ impl FileListView {
         self.visible = self.session.visible(&self.filter);
         self.selection.retain_visible(&self.visible);
         if self.selection.cursor().is_none() {
-            let preferred = prefer_position.and_then(|pos| {
-                self.visible
-                    .get(pos.min(self.visible.len().saturating_sub(1)))
-            });
-            if let Some(&row) = preferred {
+            let position = prefer_position
+                .unwrap_or(0)
+                .min(self.visible.len().saturating_sub(1));
+            if let Some(&row) = self.visible.get(position) {
                 self.selection.click(row);
             }
         }
