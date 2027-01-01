@@ -25,6 +25,7 @@ mod ratings;
 mod redesign;
 mod right_panel;
 mod selection;
+mod settings;
 mod sorting;
 mod startup;
 

@@ -2,6 +2,7 @@ pub mod load;
 pub mod path_codec;
 pub mod recent;
 mod schema;
+pub mod settings;
 pub mod store;
 pub mod writer;
 
@@ -78,7 +79,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         schema::migrate(&mut conn).expect("second migrate is a no-op");
     }
 

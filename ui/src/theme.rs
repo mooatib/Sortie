@@ -1,4 +1,5 @@
 use gpui::{App, Hsla, WindowAppearance, rgb, rgba};
+use sortie_core::ThemeChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -20,6 +21,21 @@ impl Mode {
         match self {
             Self::Light => Self::Dark,
             Self::Dark => Self::Light,
+        }
+    }
+
+    pub fn chosen(choice: ThemeChoice) -> Option<Self> {
+        match choice {
+            ThemeChoice::Device => None,
+            ThemeChoice::Light => Some(Self::Light),
+            ThemeChoice::Dark => Some(Self::Dark),
+        }
+    }
+
+    pub fn as_choice(self) -> ThemeChoice {
+        match self {
+            Self::Light => ThemeChoice::Light,
+            Self::Dark => ThemeChoice::Dark,
         }
     }
 

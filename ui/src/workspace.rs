@@ -6,12 +6,14 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 use sortie_core::db::{
-    self, DbError, load::pair_rows, load::states_for, recent::record_opened, writer::write_changes,
+    self, DbError, load::pair_rows, load::states_for, recent::record_opened,
+    settings::load_settings, settings::save_settings, writer::write_changes,
 };
 use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
-    Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, SortKey,
-    SortOrder, keep_items, normalize_tag, read_metadata, reject_items, scan,
+    Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, Setting,
+    Settings, SortKey, SortOrder, TrackedSettings, keep_items, normalize_tag, read_metadata,
+    reject_items, scan,
 };
 
 use crate::actions::{
@@ -51,6 +53,8 @@ pub struct SortieWindow {
     db_path: Option<PathBuf>,
     database_starting: bool,
     flush_scheduled: bool,
+    settings: TrackedSettings,
+    saving_settings: bool,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
     tag_input: Entity<TagInput>,
@@ -83,7 +87,14 @@ impl SortieWindow {
 
         let quit_hook = cx.on_app_quit(|this, cx| {
             let save = this.save_pending(cx);
+            let settings = this.write_unsaved_settings(cx);
             async move {
+                if let Some(Err((_, message))) = match settings {
+                    Some(settings) => Some(settings.await),
+                    None => None,
+                } {
+                    eprintln!("could not save settings on quit: {message}");
+                }
                 if let Some(Err((_, message))) = match save {
                     Some(save) => Some(save.await),
                     None => None,
@@ -96,11 +107,11 @@ impl SortieWindow {
         if let Some(path) = db_path.clone() {
             cx.spawn(async move |this, cx| {
                 let database = path.clone();
-                let lock = cx
+                let (lock, settings) = cx
                     .background_spawn(async move { prepare_database(&database) })
                     .await;
                 let holds_lock = lock.is_some();
-                let started = this.update(cx, |this, cx| this.finish_startup(lock, cx));
+                let started = this.update(cx, |this, cx| this.finish_startup(lock, settings, cx));
                 if holds_lock && started.is_ok() {
                     cx.background_spawn(async move { recover_database(&path) })
                         .await;
@@ -148,6 +159,8 @@ impl SortieWindow {
             database_starting: db_path.is_some(),
             db_path,
             flush_scheduled: false,
+            settings: TrackedSettings::default(),
+            saving_settings: false,
             picker_open: false,
             list,
             viewer,
@@ -364,6 +377,8 @@ impl SortieWindow {
     pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         let next = Mode::current(cx).toggled();
         cx.set_global(next);
+        self.settings.change(Setting::Theme(next.as_choice()));
+        self.save_settings(cx);
         cx.notify();
     }
 
@@ -476,9 +491,20 @@ impl SortieWindow {
         self.scan(folder, cx);
     }
 
-    fn finish_startup(&mut self, lock: Option<InstanceLock>, cx: &mut Context<Self>) {
+    fn finish_startup(
+        &mut self,
+        lock: Option<InstanceLock>,
+        settings: Settings,
+        cx: &mut Context<Self>,
+    ) {
         self._instance_lock = lock;
         self.database_starting = false;
+        self.settings.finish_loading(settings);
+        if let Some(mode) = Mode::chosen(self.settings.current().theme) {
+            cx.set_global(mode);
+            cx.notify();
+        }
+        self.save_settings(cx);
         if let Some(folder) = self.folder.clone() {
             self.scan(folder, cx);
         }
@@ -663,6 +689,49 @@ impl SortieWindow {
         .detach();
     }
 
+    fn save_settings(&mut self, cx: &mut Context<Self>) {
+        if self.database_starting || self.saving_settings {
+            return;
+        }
+        let Some(save) = self.write_unsaved_settings(cx) else {
+            return;
+        };
+        self.saving_settings = true;
+        let language = Language::current(cx);
+        cx.spawn(async move |this, cx| {
+            let result = save.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving_settings = false;
+                match result {
+                    Ok(()) => this.save_settings(cx),
+                    Err((unsaved, message)) => {
+                        this.settings.restore_unsaved(unsaved);
+                        let notice = fill(
+                            Text::SaveSettingsFailed.get(language),
+                            &[("error", message.as_str())],
+                        );
+                        this.show_notice(notice, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn write_unsaved_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<SettingsSaveResult>> {
+        let db_path = self.db_path.clone()?;
+        let unsaved = self.settings.take_unsaved();
+        if unsaved.is_empty() {
+            return None;
+        }
+        Some(cx.background_spawn(async move {
+            store_settings(&db_path, &unsaved).map_err(|message| (unsaved, message))
+        }))
+    }
+
     pub(crate) fn folder(&self) -> Option<&PathBuf> {
         self.folder.as_ref()
     }
@@ -705,15 +774,25 @@ struct ScanOutcome {
 
 type SaveResult = Result<(), (Vec<Change>, String)>;
 
-fn prepare_database(db_path: &std::path::Path) -> Option<InstanceLock> {
+type SettingsSaveResult = Result<(), (Vec<Setting>, String)>;
+
+fn prepare_database(db_path: &std::path::Path) -> (Option<InstanceLock>, Settings) {
     let lock = InstanceLock::try_acquire(db_path).unwrap_or_else(|err| {
         eprintln!("could not take the instance lock: {err}");
         None
     });
-    if let Err(err) = db::open(db_path) {
-        eprintln!("could not open the database: {err}");
-    }
-    lock
+    let settings = db::open(db_path)
+        .and_then(|conn| load_settings(&conn))
+        .unwrap_or_else(|err| {
+            eprintln!("could not load the settings: {err}");
+            Settings::default()
+        });
+    (lock, settings)
+}
+
+fn store_settings(db_path: &std::path::Path, changed: &[Setting]) -> Result<(), String> {
+    let mut conn = db::open(db_path).map_err(|err| err.to_string())?;
+    save_settings(&mut conn, changed).map_err(|err| err.to_string())
 }
 
 fn recover_database(db_path: &std::path::Path) {

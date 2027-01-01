@@ -21,7 +21,7 @@ organize everything in a single previewed, undoable batch.
 - Filters by decision, rating, label and tag.
 - Info panel with file metadata (EXIF and basic file information).
 - Process (`Ctrl-E`, `Cmd-E` on macOS): preview the plan, then Copy, Move or Organize in place into folders. Rejected files go to a `_rejected` folder. Tags, ratings and labels are written as XMP sidecars. Every run is journaled and can be undone.
-- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale), light and dark themes (`Ctrl-T`, `Cmd-T` on macOS).
+- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale), light and dark themes (`Ctrl-T`, `Cmd-T` on macOS; the choice is remembered).
 - Decisions, ratings, labels and tags are stored in a local SQLite database and survive restarts.
 
 Planned next: drag-and-drop of a source folder, then packaging and release builds for
@@ -80,7 +80,7 @@ sudo apt-get install -y libasound2-dev libfontconfig-dev libglib2.0-dev libssl-d
   libzstd-dev libva-dev
 ```
 
-The session database lives in the per-user app data directory (`Sortie/sortie.db`), next to the thumbnail cache and sidecar backups.
+The session database, which also holds the settings, lives in the per-user app data directory (`Sortie/sortie.db`), next to the thumbnail cache and sidecar backups.
 
 ## Development
 
