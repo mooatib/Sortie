@@ -1,7 +1,7 @@
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::path::Path;
-use std::path::PathBuf;
+use std::path::{MAIN_SEPARATOR, PathBuf};
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use sortie_core::plan::PlanItem;
@@ -56,14 +56,20 @@ fn preview_groups_relative_paths_by_destination_folder(cx: &mut TestAppContext) 
         .expect("kept files are grouped under the target folder");
 
     assert!(shown.contains(&"In source folder: _rejected (1 file)".to_string()));
-    assert!(shown.contains(&"a.jpg -> _rejected/a.jpg".to_string()));
+    assert!(shown.contains(&format!("a.jpg -> _rejected{MAIN_SEPARATOR}a.jpg")));
     assert!(shown[dated].ends_with("(2 files)"));
     let folder = shown[dated]
         .strip_prefix("In target folder: ")
         .and_then(|heading| heading.strip_suffix(" (2 files)"))
         .expect("heading names the dated folder");
-    assert_eq!(shown[dated + 1], format!("b.jpg -> {folder}/b.jpg"));
-    assert_eq!(shown[dated + 2], format!("c.jpg -> {folder}/c.jpg"));
+    assert_eq!(
+        shown[dated + 1],
+        format!("b.jpg -> {folder}{MAIN_SEPARATOR}b.jpg")
+    );
+    assert_eq!(
+        shown[dated + 2],
+        format!("c.jpg -> {folder}{MAIN_SEPARATOR}c.jpg")
+    );
     assert_eq!(shown.len(), 5);
     let base = fx.photos.parent().expect("fixture has a parent");
     let base = base.display().to_string();
@@ -96,7 +102,10 @@ fn preview_of_organize_in_place_is_relative_to_the_source(cx: &mut TestAppContex
     assert_eq!(shown.len(), 2);
     assert!(shown[0].starts_with("In source folder"), "{shown:?}");
     assert!(shown[1].starts_with("a.jpg -> "), "{shown:?}");
-    assert!(shown[1].ends_with("/a.jpg"), "{shown:?}");
+    assert!(
+        shown[1].ends_with(&format!("{MAIN_SEPARATOR}a.jpg")),
+        "{shown:?}"
+    );
 }
 
 #[gpui::test]
@@ -115,7 +124,7 @@ fn source_outside_the_folder_is_shown_in_full(cx: &mut TestAppContext) {
         lines(&panel, vcx),
         [
             "In source folder: _rejected (1 file)".to_string(),
-            format!("{} -> _rejected/stray.jpg", stray.display()),
+            format!("{} -> _rejected{MAIN_SEPARATOR}stray.jpg", stray.display()),
         ]
     );
 }
