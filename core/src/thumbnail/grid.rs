@@ -38,10 +38,18 @@ pub fn strip_range(cursor: usize, fit: usize, items: usize) -> Range<usize> {
     start..start + shown
 }
 
-pub fn held_strip_range(start: usize, cursor: usize, fit: usize, items: usize) -> Range<usize> {
+pub fn strip_from(start: usize, fit: usize, items: usize) -> Range<usize> {
     let shown = fit.max(1).min(items);
     let start = start.min(items - shown);
-    let held = start..start + shown;
+    start..start + shown
+}
+
+pub fn step_strip(start: usize, steps: isize, fit: usize, items: usize) -> usize {
+    strip_from(start.saturating_add_signed(steps), fit, items).start
+}
+
+pub fn held_strip_range(start: usize, cursor: usize, fit: usize, items: usize) -> Range<usize> {
+    let held = strip_from(start, fit, items);
     if held.contains(&cursor) {
         held
     } else {
@@ -104,6 +112,23 @@ mod tests {
         assert_eq!(strip_range(2, 9, 4), 0..4);
         assert_eq!(strip_range(0, 5, 0), 0..0);
         assert_eq!(strip_range(3, 0, 10), 3..4);
+    }
+
+    #[test]
+    fn strip_from_clamps_to_the_last_full_page() {
+        assert_eq!(strip_from(8, 5, 40), 8..13);
+        assert_eq!(strip_from(38, 5, 40), 35..40);
+        assert_eq!(strip_from(3, 5, 4), 0..4);
+        assert_eq!(strip_from(3, 5, 0), 0..0);
+    }
+
+    #[test]
+    fn step_strip_stops_at_both_ends() {
+        assert_eq!(step_strip(8, 3, 5, 40), 11);
+        assert_eq!(step_strip(8, -3, 5, 40), 5);
+        assert_eq!(step_strip(1, -3, 5, 40), 0);
+        assert_eq!(step_strip(34, 3, 5, 40), 35);
+        assert_eq!(step_strip(0, 3, 5, 4), 0);
     }
 
     #[test]

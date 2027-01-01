@@ -45,7 +45,8 @@ pub enum Text {
     FileDetails,
     ZoomFit,
     PhotoPosition,
-    MoreFiles,
+    EarlierFiles,
+    LaterFiles,
     WelcomeTitle,
     WelcomeHint,
     DescOpenPhoto,
@@ -237,7 +238,16 @@ impl Text {
             Self::PhotoPosition => {
                 pick(language, "{position} of {total}", "{position} sur {total}")
             }
-            Self::MoreFiles => pick(language, "more", "de plus"),
+            Self::EarlierFiles => pick(
+                language,
+                "Show earlier files",
+                "Afficher les fichiers précédents",
+            ),
+            Self::LaterFiles => pick(
+                language,
+                "Show later files",
+                "Afficher les fichiers suivants",
+            ),
             Self::WelcomeTitle => pick(
                 language,
                 "Open a folder to start sorting",
@@ -758,7 +768,8 @@ mod tests {
         Text::FileDetails,
         Text::ZoomFit,
         Text::PhotoPosition,
-        Text::MoreFiles,
+        Text::EarlierFiles,
+        Text::LaterFiles,
         Text::WelcomeTitle,
         Text::WelcomeHint,
         Text::DescOpenPhoto,
