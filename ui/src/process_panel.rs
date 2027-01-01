@@ -16,7 +16,9 @@ use sortie_core::{
 };
 
 use crate::actions::{CloseProcess, RunProcess, UndoLastRun};
-use crate::controls::{button, check_column, checkbox, menu_row, primary_button};
+use crate::controls::{
+    UNAVAILABLE_OPACITY, button, check_column, checkbox, menu_row, primary_button,
+};
 use crate::i18n::{Language, Text, fill, plural};
 use crate::theme::Palette;
 use crate::trash::TrashHandle;
@@ -30,8 +32,6 @@ const SETTINGS_WIDTH: f32 = 300.0;
 const PROBLEMS_MAX_HEIGHT: f32 = 160.0;
 
 const ERRORS_MAX_HEIGHT: f32 = 140.0;
-
-const UNAVAILABLE_OPACITY: f32 = 0.4;
 
 const MAX_SKIPPED_SHOWN: usize = 200;
 
