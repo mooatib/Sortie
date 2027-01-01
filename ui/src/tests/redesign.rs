@@ -321,3 +321,55 @@ fn clicking_the_suggestion_popup_edge_leaves_tags_alone(cx: &mut TestAppContext)
     assert_eq!(selected_tags(&list, vcx), before);
     assert!(vcx.debug_bounds("tag-suggestions").is_some());
 }
+
+#[gpui::test]
+fn filmstrip_counts_the_files_it_hides_on_each_side(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    let shown: Vec<usize> = (0..40)
+        .filter(|ix| {
+            let tile: &'static str = format!("film-{ix}").leak();
+            vcx.debug_bounds(tile).is_some()
+        })
+        .collect();
+    let (first, last) = (shown[0], shown[shown.len() - 1]);
+    let before: &'static str = format!("film-before-{first}").leak();
+    let after: &'static str = format!("film-after-{}", 39 - last).leak();
+    let first_tile: &'static str = format!("film-{first}").leak();
+    let last_tile: &'static str = format!("film-{last}").leak();
+    let before = vcx.debug_bounds(before).expect("earlier files are counted");
+    let after = vcx.debug_bounds(after).expect("later files are counted");
+    let first_tile = vcx.debug_bounds(first_tile).expect("first tile is shown");
+    let last_tile = vcx.debug_bounds(last_tile).expect("last tile is shown");
+    assert!(before.left() >= px(0.));
+    assert!(before.right() <= first_tile.left());
+    assert!(last_tile.right() <= after.left());
+}
+
+#[gpui::test]
+fn filmstrip_counts_only_the_side_that_hides_files(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    vcx.simulate_keystrokes(&["right"; 19].join(" "));
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-39").is_some());
+    let counted = |vcx: &mut VisualTestContext, side: &str| {
+        (1..40).any(|count| {
+            let selector: &'static str = format!("film-{side}-{count}").leak();
+            vcx.debug_bounds(selector).is_some()
+        })
+    };
+    assert!(counted(vcx, "before"));
+    assert!(!counted(vcx, "after"));
+}
+
+#[gpui::test]
+fn filmstrip_shows_no_counts_when_every_file_fits(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-1").is_some());
+    assert!(vcx.debug_bounds("film-after-1").is_none());
+    assert!(vcx.debug_bounds("film-before-1").is_none());
+}

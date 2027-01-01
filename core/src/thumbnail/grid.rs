@@ -23,6 +23,15 @@ pub fn row_of(position: usize, columns: usize) -> usize {
     position / columns.max(1)
 }
 
+pub fn strip_fit(width: f32, tile: f32, gap: f32, side: f32, items: usize) -> usize {
+    let fit = columns(width, tile, gap);
+    if items <= fit {
+        fit
+    } else {
+        columns(width - 2.0 * (side + gap), tile, gap)
+    }
+}
+
 pub fn strip_range(cursor: usize, fit: usize, items: usize) -> Range<usize> {
     let shown = fit.max(1).min(items);
     let start = cursor.saturating_sub(shown / 2).min(items - shown);
@@ -78,6 +87,13 @@ mod tests {
         assert_eq!(row_items(3, 4, 9), 9..9);
         assert_eq!(row_of(8, 4), 2);
         assert_eq!(row_of(3, 4), 0);
+    }
+
+    #[test]
+    fn strip_gives_up_room_for_its_sides_only_when_files_are_hidden() {
+        assert_eq!(strip_fit(540.0, 100.0, 10.0, 50.0, 5), 5);
+        assert_eq!(strip_fit(540.0, 100.0, 10.0, 50.0, 6), 3);
+        assert_eq!(strip_fit(50.0, 100.0, 10.0, 50.0, 6), 1);
     }
 
     #[test]

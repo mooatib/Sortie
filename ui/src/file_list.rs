@@ -45,6 +45,8 @@ const FILM_TILE_HEIGHT: f32 = 78.0;
 
 const FILM_MARK_HEIGHT: f32 = 4.0;
 
+const FILM_SIDE_WIDTH: f32 = 48.0;
+
 const TILE_BORDER: f32 = 2.0;
 
 const FILM_PICTURE_HEIGHT: f32 = FILM_TILE_HEIGHT - FILM_MARK_HEIGHT - 2.0 * TILE_BORDER;
@@ -928,23 +930,57 @@ impl FileListView {
             .overflow_hidden()
             .flex()
             .flex_row()
-            .justify_center()
             .items_center()
+            .px(px(TILE_GAP))
             .gap(px(TILE_GAP));
         let (Some(width), Some(cursor)) = (self.width, self.selected_position()) else {
             return strip;
         };
-        let fit = grid::columns(width - 2.0 * TILE_GAP, FILM_TILE_WIDTH, TILE_GAP);
         let items = self.visible.len();
+        let fit = grid::strip_fit(
+            width - 2.0 * TILE_GAP,
+            FILM_TILE_WIDTH,
+            TILE_GAP,
+            FILM_SIDE_WIDTH,
+            items,
+        );
         let shown = match self.held_strip_start {
             Some(start) => grid::held_strip_range(start, cursor, fit, items),
             None => grid::strip_range(cursor, fit, items),
         };
         let strip_start = shown.start;
+        let hidden_before = shown.start;
+        let hidden_after = items - shown.end;
+        let overflows = hidden_before + hidden_after > 0;
+        let palette = Palette::current(cx);
+        let more = Text::MoreFiles.get(Language::current(cx));
         let tiles: Vec<Stateful<Div>> = shown
             .filter_map(|position| self.film_tile(position, strip_start, cx))
             .collect();
-        strip.children(tiles)
+        let tiles = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .justify_center()
+            .gap(px(TILE_GAP))
+            .children(tiles);
+        strip
+            .when(overflows, |strip| {
+                strip.child(film_side(palette).when(hidden_before > 0, |side| {
+                    side.debug_selector(|| format!("film-before-{hidden_before}"))
+                        .child(format!("‹ {hidden_before}"))
+                        .child(more)
+                }))
+            })
+            .child(tiles)
+            .when(overflows, |strip| {
+                strip.child(film_side(palette).when(hidden_after > 0, |side| {
+                    side.debug_selector(|| format!("film-after-{hidden_after}"))
+                        .child(format!("{hidden_after} ›"))
+                        .child(more)
+                }))
+            })
     }
 
     fn film_tile(
@@ -1168,6 +1204,18 @@ impl RowBadges {
         };
         div().text_color(palette.text_muted).child(text)
     }
+}
+
+fn film_side(palette: Palette) -> Div {
+    div()
+        .w(px(FILM_SIDE_WIDTH))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .whitespace_nowrap()
+        .text_xs()
+        .text_color(palette.text_muted)
 }
 
 fn label_color(label: Label, palette: Palette) -> Option<Hsla> {
