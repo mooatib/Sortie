@@ -2,7 +2,7 @@ use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
-use sortie_core::Filter;
+use sortie_core::{Filter, SortKey};
 
 use super::{Fixture, open_window, settle};
 use crate::SortieWindow;
@@ -320,4 +320,201 @@ fn clicking_the_suggestion_popup_edge_leaves_tags_alone(cx: &mut TestAppContext)
     }
     assert_eq!(selected_tags(&list, vcx), before);
     assert!(vcx.debug_bounds("tag-suggestions").is_some());
+}
+
+#[gpui::test]
+fn filmstrip_marks_each_side_that_hides_files(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    let before = vcx.debug_bounds("film-before").expect("left is marked");
+    let after = vcx.debug_bounds("film-after").expect("right is marked");
+    let current = vcx.debug_bounds("film-20").expect("current tile is shown");
+    assert!(before.left() >= px(0.));
+    assert!(before.right() <= current.left());
+    assert!(current.right() <= after.left());
+    vcx.simulate_keystrokes(&["right"; 19].join(" "));
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-39").is_some());
+    assert!(vcx.debug_bounds("film-before").is_some());
+    assert!(vcx.debug_bounds("film-after").is_none());
+    let last = centre(vcx, "film-39");
+    click(vcx, "film-after-unavailable");
+    assert_eq!(centre(vcx, "film-39"), last);
+    vcx.simulate_keystrokes(&["left"; 39].join(" "));
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-0").is_some());
+    assert!(vcx.debug_bounds("film-before").is_none());
+    assert!(vcx.debug_bounds("film-before-unavailable").is_some());
+    assert!(vcx.debug_bounds("film-after").is_some());
+}
+
+#[gpui::test]
+fn filmstrip_has_no_marks_when_every_file_fits(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg", "b.jpg"]);
+    let (_view, vcx) = open_window(cx, &fx);
+    vcx.simulate_resize(size(px(1200.), px(780.)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("film-1").is_some());
+    for arrow in ["film-before", "film-after"] {
+        assert!(vcx.debug_bounds(arrow).is_none());
+    }
+    for arrow in ["film-before-unavailable", "film-after-unavailable"] {
+        assert!(vcx.debug_bounds(arrow).is_none());
+    }
+}
+
+#[gpui::test]
+fn filmstrip_arrows_browse_without_changing_the_photo(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    for _ in 0..5 {
+        if vcx.debug_bounds("film-after").is_some() {
+            click(vcx, "film-after");
+        }
+    }
+    assert!(vcx.debug_bounds("film-39").is_some());
+    assert!(vcx.debug_bounds("film-after").is_none());
+    assert!(vcx.debug_bounds("film-20").is_none());
+    assert_eq!(position(&list, vcx), Some(20));
+    for _ in 0..8 {
+        if vcx.debug_bounds("film-before").is_some() {
+            click(vcx, "film-before");
+        }
+    }
+    assert!(vcx.debug_bounds("film-0").is_some());
+    assert!(vcx.debug_bounds("film-before").is_none());
+    assert_eq!(position(&list, vcx), Some(20));
+}
+
+#[gpui::test]
+fn filmstrip_stays_put_when_a_browsed_photo_is_clicked(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    for _ in 0..5 {
+        if vcx.debug_bounds("film-after").is_some() {
+            click(vcx, "film-after");
+        }
+    }
+    let tile = centre(vcx, "film-38");
+    click(vcx, "film-38");
+    assert_eq!(position(&list, vcx), Some(38));
+    assert_eq!(centre(vcx, "film-38"), tile);
+}
+
+#[gpui::test]
+fn arrow_keys_bring_a_browsed_filmstrip_back_to_the_photo(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    click(vcx, "film-after");
+    click(vcx, "film-after");
+    assert!(vcx.debug_bounds("film-20").is_none());
+    vcx.simulate_keystrokes("right");
+    settle(vcx);
+    assert_eq!(position(&list, vcx), Some(21));
+    assert!(vcx.debug_bounds("film-21").is_some());
+}
+
+fn scroll_filmstrip(vcx: &mut VisualTestContext, over: &'static str, delta: ScrollDelta) {
+    let position = centre(vcx, over);
+    vcx.simulate_event(ScrollEvent {
+        position,
+        delta,
+        ..Default::default()
+    });
+    settle(vcx);
+}
+
+#[gpui::test]
+fn mouse_wheel_scrolls_the_filmstrip_and_keeps_the_photo(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    let middle = centre(vcx, "film-20");
+    scroll_filmstrip(vcx, "film-20", ScrollDelta::Lines(point(0., -3.)));
+    assert_eq!(centre(vcx, "film-23"), middle);
+    scroll_filmstrip(vcx, "film-23", ScrollDelta::Lines(point(0., 3.)));
+    assert_eq!(centre(vcx, "film-20"), middle);
+    scroll_filmstrip(vcx, "film-20", ScrollDelta::Lines(point(0., -100.)));
+    assert!(vcx.debug_bounds("film-39").is_some());
+    assert!(vcx.debug_bounds("film-after").is_none());
+    scroll_filmstrip(vcx, "film-39", ScrollDelta::Lines(point(0., 100.)));
+    assert!(vcx.debug_bounds("film-0").is_some());
+    assert!(vcx.debug_bounds("film-before").is_none());
+    assert_eq!(position(&list, vcx), Some(20));
+}
+
+#[gpui::test]
+fn small_trackpad_scrolls_add_up_to_one_tile(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    let middle = centre(vcx, "film-20");
+    let nudge = ScrollDelta::Pixels(point(px(-60.), px(0.)));
+    scroll_filmstrip(vcx, "film-20", nudge);
+    assert_eq!(centre(vcx, "film-20"), middle);
+    scroll_filmstrip(vcx, "film-20", nudge);
+    assert_eq!(centre(vcx, "film-21"), middle);
+}
+
+fn swipe(vcx: &mut VisualTestContext, over: &'static str, across: f32) {
+    scroll_filmstrip(vcx, over, ScrollDelta::Pixels(point(px(across), px(0.))));
+}
+
+#[gpui::test]
+fn swiping_past_the_end_does_not_delay_the_way_back(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    scroll_filmstrip(vcx, "film-20", ScrollDelta::Lines(point(0., -100.)));
+    swipe(vcx, "film-39", -90.);
+    assert!(vcx.debug_bounds("film-39").is_some());
+    swipe(vcx, "film-38", 104.);
+    assert!(vcx.debug_bounds("film-39").is_none());
+    assert!(vcx.debug_bounds("film-38").is_some());
+}
+
+#[gpui::test]
+fn moving_to_another_photo_forgets_a_partial_swipe(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (_list, vcx) = open_long_filmstrip(cx, &fx);
+    let middle = centre(vcx, "film-20");
+    swipe(vcx, "film-20", -100.);
+    vcx.simulate_keystrokes("right");
+    settle(vcx);
+    assert_eq!(centre(vcx, "film-21"), middle);
+    swipe(vcx, "film-21", -5.);
+    assert_eq!(centre(vcx, "film-21"), middle);
+}
+
+#[gpui::test]
+fn tagging_the_open_photo_keeps_the_browsed_place(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    scroll_filmstrip(vcx, "film-20", ScrollDelta::Lines(point(0., -100.)));
+    let last = centre(vcx, "film-39");
+    type_tag(vcx, "beach");
+    assert_eq!(selected_tags(&list, vcx), 1);
+    assert_eq!(position(&list, vcx), Some(20));
+    assert_eq!(centre(vcx, "film-39"), last);
+}
+
+#[gpui::test]
+fn sorting_brings_a_browsed_filmstrip_back_to_the_photo(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    scroll_filmstrip(vcx, "film-20", ScrollDelta::Lines(point(0., -100.)));
+    assert!(vcx.debug_bounds("film-20").is_none());
+    list.update(vcx, |list, cx| list.sort_by(SortKey::Name, cx));
+    settle(vcx);
+    assert_eq!(position(&list, vcx), Some(19));
+    assert!(vcx.debug_bounds("film-19").is_some());
+}
+
+#[gpui::test]
+fn filmstrip_arrow_works_when_the_strip_is_narrower_than_a_tile(cx: &mut TestAppContext) {
+    let fx = forty_files();
+    let (list, vcx) = open_long_filmstrip(cx, &fx);
+    vcx.simulate_resize(size(px(410.), px(780.)));
+    settle(vcx);
+    click(vcx, "film-before");
+    assert_eq!(position(&list, vcx), Some(20));
+    assert!(vcx.debug_bounds("film-19").is_some());
+    assert!(vcx.debug_bounds("film-20").is_none());
 }

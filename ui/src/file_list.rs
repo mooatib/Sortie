@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::controls::{ARROW_GLYPH_SIZE, UNAVAILABLE_OPACITY, hint, quiet_button};
 use crate::i18n::{Language, Text};
 use crate::job_counter::JobCounter;
 use crate::theme::Palette;
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, Hsla, ObjectFit, RenderImage, ScrollStrategy, Stateful,
-    StyledImage, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, uniform_list,
+    ClickEvent, Context, Div, EventEmitter, Hsla, ObjectFit, RenderImage, ScrollEvent,
+    ScrollStrategy, Stateful, StyledImage, UniformListScrollHandle, Window, canvas, div, img,
+    prelude::*, px, uniform_list,
 };
 use image::Frame;
 use sortie_core::format::{format_size, format_timestamp};
@@ -45,6 +47,8 @@ const FILM_TILE_HEIGHT: f32 = 78.0;
 
 const FILM_MARK_HEIGHT: f32 = 4.0;
 
+const FILM_SIDE_WIDTH: f32 = 32.0;
+
 const TILE_BORDER: f32 = 2.0;
 
 const FILM_PICTURE_HEIGHT: f32 = FILM_TILE_HEIGHT - FILM_MARK_HEIGHT - 2.0 * TILE_BORDER;
@@ -64,6 +68,13 @@ pub enum ViewMode {
     Photo,
     Grid,
     List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StripPlace {
+    AroundCursor,
+    Held(usize),
+    Browsed(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +125,8 @@ pub struct FileListView {
     pub(crate) columns: usize,
     grid_width: Option<f32>,
     width: Option<f32>,
-    held_strip_start: Option<usize>,
+    strip_place: StripPlace,
+    strip_scroll: f32,
     tile_step: usize,
     thumb_dir: Option<PathBuf>,
     cache_pruned: bool,
@@ -143,7 +155,8 @@ impl FileListView {
             columns: 4,
             grid_width: None,
             width: None,
-            held_strip_start: None,
+            strip_place: StripPlace::AroundCursor,
+            strip_scroll: 0.0,
             tile_step: DEFAULT_TILE_STEP,
             thumb_dir,
             cache_pruned: false,
@@ -229,6 +242,7 @@ impl FileListView {
         self.selection.clear();
         self.reset_thumbnails();
         self.refresh_visible(Some(0));
+        self.place_strip(StripPlace::AroundCursor);
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.notify_selection(before, cx);
@@ -308,6 +322,7 @@ impl FileListView {
         self.selection.remap(|old| moved.get(&old).copied());
         let position = self.selected_position();
         self.refresh_visible(position);
+        self.place_strip(StripPlace::AroundCursor);
         self.notify_selection(before, cx);
         cx.notify();
     }
@@ -544,8 +559,10 @@ impl FileListView {
     }
 
     fn refresh_visible(&mut self, prefer_position: Option<usize>) {
-        self.held_strip_start = None;
-        self.visible = self.session.visible(&self.filter);
+        let cursor = self.selection.cursor();
+        let visible = self.session.visible(&self.filter);
+        let same_files = visible == self.visible;
+        self.visible = visible;
         self.selection.retain_visible(&self.visible);
         if self.selection.cursor().is_none() {
             let preferred = prefer_position.and_then(|pos| {
@@ -556,6 +573,15 @@ impl FileListView {
                 self.selection.click(row);
             }
         }
+        let browsing = matches!(self.strip_place, StripPlace::Browsed(_));
+        if !(browsing && same_files && self.selection.cursor() == cursor) {
+            self.place_strip(StripPlace::AroundCursor);
+        }
+    }
+
+    fn place_strip(&mut self, place: StripPlace) {
+        self.strip_place = place;
+        self.strip_scroll = 0.0;
     }
 
     fn select_position(&mut self, position: usize, cx: &mut Context<Self>) {
@@ -574,7 +600,7 @@ impl FileListView {
     }
 
     fn scroll_to_position(&mut self, position: usize) {
-        self.held_strip_start = None;
+        self.place_strip(StripPlace::AroundCursor);
         match self.mode {
             ViewMode::Photo => {}
             ViewMode::List => self
@@ -922,29 +948,111 @@ impl FileListView {
         }
     }
 
+    fn strip_shown(&self) -> Option<(Range<usize>, usize)> {
+        let width = self.width?;
+        let cursor = self.selected_position()?;
+        let items = self.visible.len();
+        let fit = grid::strip_fit(
+            width - 2.0 * TILE_GAP,
+            FILM_TILE_WIDTH,
+            TILE_GAP,
+            FILM_SIDE_WIDTH,
+            items,
+        );
+        let shown = match self.strip_place {
+            StripPlace::AroundCursor => grid::strip_range(cursor, fit, items),
+            StripPlace::Held(start) => grid::held_strip_range(start, cursor, fit, items),
+            StripPlace::Browsed(start) => grid::strip_from(start, fit, items),
+        };
+        Some((shown, fit))
+    }
+
+    fn scroll_strip(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some((shown, fit)) = self.strip_shown() else {
+            return;
+        };
+        let tile_step = FILM_TILE_WIDTH + TILE_GAP;
+        let delta = event.delta.pixel_delta(px(tile_step));
+        let (across, down): (f32, f32) = (delta.x.into(), delta.y.into());
+        let moved = if across.abs() > down.abs() {
+            across
+        } else {
+            down
+        };
+        let items = self.visible.len();
+        let at_end = |start: usize| {
+            if moved < 0.0 {
+                start + fit >= items
+            } else {
+                start == 0
+            }
+        };
+        if at_end(shown.start) {
+            self.strip_scroll = 0.0;
+            return;
+        }
+        let scrolled = self.strip_scroll - moved / tile_step;
+        let steps = scrolled.trunc();
+        if steps == 0.0 {
+            self.strip_scroll = scrolled;
+            return;
+        }
+        let start = grid::step_strip(shown.start, steps as isize, fit, items);
+        self.browse_strip(start, cx);
+        if !at_end(start) {
+            self.strip_scroll = scrolled - steps;
+        }
+    }
+
     fn filmstrip(&mut self, cx: &mut Context<Self>) -> Div {
         let strip = div()
             .size_full()
             .overflow_hidden()
             .flex()
             .flex_row()
-            .justify_center()
             .items_center()
-            .gap(px(TILE_GAP));
-        let (Some(width), Some(cursor)) = (self.width, self.selected_position()) else {
+            .px(px(TILE_GAP))
+            .gap(px(TILE_GAP))
+            .on_scroll(cx.listener(Self::scroll_strip));
+        let Some((shown, fit)) = self.strip_shown() else {
             return strip;
         };
-        let fit = grid::columns(width - 2.0 * TILE_GAP, FILM_TILE_WIDTH, TILE_GAP);
         let items = self.visible.len();
-        let shown = match self.held_strip_start {
-            Some(start) => grid::held_strip_range(start, cursor, fit, items),
-            None => grid::strip_range(cursor, fit, items),
-        };
         let strip_start = shown.start;
+        let overflows = shown.len() < items;
+        let earlier = (shown.start > 0).then(|| shown.start.saturating_sub(fit));
+        let later = (shown.end < items).then_some(shown.end);
         let tiles: Vec<Stateful<Div>> = shown
             .filter_map(|position| self.film_tile(position, strip_start, cx))
             .collect();
-        strip.children(tiles)
+        let tiles = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .flex_row()
+            .justify_center()
+            .gap(px(TILE_GAP))
+            .children(tiles);
+        strip
+            .when(overflows, |strip| {
+                strip.child(film_arrow(
+                    "film-before",
+                    "‹",
+                    Text::EarlierFiles,
+                    earlier,
+                    cx,
+                ))
+            })
+            .child(tiles)
+            .when(overflows, |strip| {
+                strip.child(film_arrow("film-after", "›", Text::LaterFiles, later, cx))
+            })
+    }
+
+    fn browse_strip(&mut self, start: usize, cx: &mut Context<Self>) {
+        self.place_strip(StripPlace::Browsed(start));
+        cx.notify();
     }
 
     fn film_tile(
@@ -979,7 +1087,7 @@ impl FileListView {
                 .border_color(tile_border(state, palette))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                    this.held_strip_start = Some(strip_start);
+                    this.place_strip(StripPlace::Held(strip_start));
                     this.click_position(position, event, cx);
                 }))
                 .child(
@@ -1168,6 +1276,39 @@ impl RowBadges {
         };
         div().text_color(palette.text_muted).child(text)
     }
+}
+
+fn film_arrow(
+    id: &'static str,
+    arrow: &'static str,
+    tooltip: Text,
+    target: Option<usize>,
+    cx: &Context<FileListView>,
+) -> Stateful<Div> {
+    let palette = Palette::current(cx);
+    let available = target.is_some();
+    quiet_button(palette, id)
+        .debug_selector(|| {
+            if available {
+                id.into()
+            } else {
+                format!("{id}-unavailable")
+            }
+        })
+        .w(px(FILM_SIDE_WIDTH))
+        .h(px(FILM_TILE_HEIGHT))
+        .p_0()
+        .justify_center()
+        .text_size(px(ARROW_GLYPH_SIZE))
+        .text_color(palette.text)
+        .when(!available, |button| button.opacity(UNAVAILABLE_OPACITY))
+        .tooltip(hint(tooltip.get(Language::current(cx))))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            if let Some(start) = target {
+                this.browse_strip(start, cx);
+            }
+        }))
+        .child(arrow)
 }
 
 fn label_color(label: Label, palette: Palette) -> Option<Hsla> {

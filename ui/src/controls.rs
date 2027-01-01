@@ -7,6 +7,10 @@ use crate::theme::Palette;
 
 const CHECK_SIZE: f32 = 16.0;
 
+pub const UNAVAILABLE_OPACITY: f32 = 0.4;
+
+pub const ARROW_GLYPH_SIZE: f32 = 32.0;
+
 pub fn button(palette: Palette, id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
     if active {
         shape(id, palette.selection)

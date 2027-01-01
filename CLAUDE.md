@@ -77,7 +77,7 @@ The design system is the code: `ui/src/theme.rs` (colours) and `ui/src/controls.
   - Pass the active or highlighted state to the control. Do not override its background.
   - Unavailable buttons stay visible at 0.4 opacity, and their handler does nothing.
   - Popups that cover clickable content call `.occlude()`.
-- **Text size:** `text_sm` by default, `text_xs` for key hints, captions and tile names, `text_base` for the file name in the side panel, `text_lg` for screen titles, `text_xl` only for the welcome title.
+- **Text size:** `text_sm` by default, `text_xs` for key hints, captions and tile names, `text_base` for the file name in the side panel, `text_lg` for screen titles, `text_xl` only for the welcome title. Large paging arrows use `ARROW_GLYPH_SIZE` from `controls.rs`.
 - **Spacing:** use GPUI's scale. `gap_1` inside a group, `gap_2` between controls, `gap_3` or `gap_4` between groups, `p_3` around panels and screens. Use `px(...)` only for fixed sizes, and name the value as a constant.
 - **Long text:** file names, paths and tags can be long. In a flex row, put them in a child with `.min_w_0()` that truncates or wraps.
 

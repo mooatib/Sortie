@@ -23,16 +23,33 @@ pub fn row_of(position: usize, columns: usize) -> usize {
     position / columns.max(1)
 }
 
+pub fn strip_fit(width: f32, tile: f32, gap: f32, side: f32, items: usize) -> usize {
+    let fit = columns(width, tile, gap);
+    if items <= fit {
+        fit
+    } else {
+        columns(width - 2.0 * (side + gap), tile, gap)
+    }
+}
+
 pub fn strip_range(cursor: usize, fit: usize, items: usize) -> Range<usize> {
     let shown = fit.max(1).min(items);
     let start = cursor.saturating_sub(shown / 2).min(items - shown);
     start..start + shown
 }
 
-pub fn held_strip_range(start: usize, cursor: usize, fit: usize, items: usize) -> Range<usize> {
+pub fn strip_from(start: usize, fit: usize, items: usize) -> Range<usize> {
     let shown = fit.max(1).min(items);
     let start = start.min(items - shown);
-    let held = start..start + shown;
+    start..start + shown
+}
+
+pub fn step_strip(start: usize, steps: isize, fit: usize, items: usize) -> usize {
+    strip_from(start.saturating_add_signed(steps), fit, items).start
+}
+
+pub fn held_strip_range(start: usize, cursor: usize, fit: usize, items: usize) -> Range<usize> {
+    let held = strip_from(start, fit, items);
     if held.contains(&cursor) {
         held
     } else {
@@ -81,6 +98,13 @@ mod tests {
     }
 
     #[test]
+    fn strip_gives_up_room_for_its_sides_only_when_files_are_hidden() {
+        assert_eq!(strip_fit(540.0, 100.0, 10.0, 50.0, 5), 5);
+        assert_eq!(strip_fit(540.0, 100.0, 10.0, 50.0, 6), 3);
+        assert_eq!(strip_fit(50.0, 100.0, 10.0, 50.0, 6), 1);
+    }
+
+    #[test]
     fn strip_centres_the_cursor_and_clamps_at_both_ends() {
         assert_eq!(strip_range(10, 5, 40), 8..13);
         assert_eq!(strip_range(0, 5, 40), 0..5);
@@ -88,6 +112,23 @@ mod tests {
         assert_eq!(strip_range(2, 9, 4), 0..4);
         assert_eq!(strip_range(0, 5, 0), 0..0);
         assert_eq!(strip_range(3, 0, 10), 3..4);
+    }
+
+    #[test]
+    fn strip_from_clamps_to_the_last_full_page() {
+        assert_eq!(strip_from(8, 5, 40), 8..13);
+        assert_eq!(strip_from(38, 5, 40), 35..40);
+        assert_eq!(strip_from(3, 5, 4), 0..4);
+        assert_eq!(strip_from(3, 5, 0), 0..0);
+    }
+
+    #[test]
+    fn step_strip_stops_at_both_ends() {
+        assert_eq!(step_strip(8, 3, 5, 40), 11);
+        assert_eq!(step_strip(8, -3, 5, 40), 5);
+        assert_eq!(step_strip(1, -3, 5, 40), 0);
+        assert_eq!(step_strip(34, 3, 5, 40), 35);
+        assert_eq!(step_strip(0, 3, 5, 4), 0);
     }
 
     #[test]
