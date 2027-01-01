@@ -61,7 +61,14 @@ const V4: &str = "
 ALTER TABLE folders ADD COLUMN opened_ns INTEGER;
 ";
 
-const MIGRATIONS: [&str; 4] = [V1, V2, V3, V4];
+const V5: &str = "
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+";
+
+const MIGRATIONS: [&str; 5] = [V1, V2, V3, V4, V5];
 
 pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     for (index, sql) in MIGRATIONS.iter().enumerate() {
@@ -117,7 +124,7 @@ mod tests {
     fn v1_database_migrates_losslessly() {
         let mut conn = v1_database();
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 4);
+        assert_eq!(version(&conn), 5);
         let rows: Vec<(i64, i64, i64, i64, i64, Vec<u8>)> = conn
             .prepare("SELECT id, decision, rating, label, size, quick_hash FROM files ORDER BY id")
             .expect("prepare")
@@ -149,7 +156,7 @@ mod tests {
         let mut conn = v1_database();
         migrate(&mut conn).expect("first");
         migrate(&mut conn).expect("second");
-        assert_eq!(version(&conn), 4);
+        assert_eq!(version(&conn), 5);
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("count");
@@ -180,7 +187,7 @@ mod tests {
         conn.execute("INSERT INTO tags (name) VALUES ('Sky')", [])
             .expect("tag");
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 4);
+        assert_eq!(version(&conn), 5);
         let files: i64 = conn
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .expect("files");
@@ -209,13 +216,58 @@ mod tests {
         conn.pragma_update(None, "user_version", 3)
             .expect("version");
         migrate(&mut conn).expect("migrate");
-        assert_eq!(version(&conn), 4);
+        assert_eq!(version(&conn), 5);
         let folder: (Vec<u8>, Option<i64>) = conn
             .query_row("SELECT root_path, opened_ns FROM folders", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .expect("folder");
         assert_eq!(folder, (b"/r".to_vec(), None));
+    }
+
+    #[test]
+    fn v4_database_migrates_and_keeps_decisions_tags_and_journal() {
+        let mut conn = v1_database();
+        for sql in [V2, V3, V4] {
+            conn.execute_batch(sql).expect("older schema");
+        }
+        conn.pragma_update(None, "user_version", 4)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO tags (name) VALUES ('Sky');
+             INSERT INTO file_tags (file_id, tag_id) VALUES (1, 1);
+             INSERT INTO runs (kind, created_ns, state) VALUES ('move', 1, 'done');
+             INSERT INTO journal_ops (run_id, seq, kind, source, destination, state)
+             VALUES (1, 0, 'move', x'61', x'62', 'done');",
+        )
+        .expect("rows");
+        migrate(&mut conn).expect("migrate");
+        assert_eq!(version(&conn), 5);
+        let decisions: Vec<i64> = conn
+            .prepare("SELECT decision FROM files ORDER BY id")
+            .expect("prepare")
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("decisions");
+        assert_eq!(decisions, vec![1, 2]);
+        let tag: String = conn
+            .query_row(
+                "SELECT name FROM tags JOIN file_tags ON tag_id = tags.id WHERE file_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tag");
+        assert_eq!(tag, "Sky");
+        let op: (Vec<u8>, Vec<u8>, String) = conn
+            .query_row(
+                "SELECT source, destination, journal_ops.state
+                 FROM journal_ops JOIN runs ON run_id = runs.id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("op");
+        assert_eq!(op, (b"a".to_vec(), b"b".to_vec(), "done".to_string()));
     }
 
     #[test]

@@ -118,5 +118,6 @@ The maintainer is learning Rust through this project. When you write non-trivial
 - Cross-device moves: copy, verify, then send the original to the OS trash (decided 2026-11-29).
 - UI component library: none (decided 2026-11-29). Plain GPUI.
 - Design system: kept in code, with the rules under "UI style" (decided 2026-12-29).
+- Settings: a key/value table in `sortie.db`; each save writes only the changed settings, so with two windows open the last change to a setting wins (decided 2027-01-02).
 - Target platforms for v1: Windows, macOS and Linux (decided 2026-11-29).
 - Implementation order: see `docs/implementation-plan.md`.

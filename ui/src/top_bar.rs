@@ -295,7 +295,7 @@ pub fn notices(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Option<Di
     let language = Language::current(cx);
     let errors = view.error_count();
     let symlinks = view.skipped_symlinks();
-    if errors == 0 && symlinks == 0 && view.notice().is_none() {
+    if errors == 0 && symlinks == 0 && view.notices().next().is_none() {
         return None;
     }
     let row = div()
@@ -309,9 +309,10 @@ pub fn notices(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Option<Di
         .text_sm()
         .border_b_1()
         .border_color(palette.divider)
-        .when_some(view.notice(), |row, notice| {
-            row.child(div().text_color(palette.error).child(notice.to_string()))
-        })
+        .children(
+            view.notices()
+                .map(|notice| div().text_color(palette.error).child(notice.to_string())),
+        )
         .when(errors > 0, |row| {
             row.child(div().text_color(palette.warning_unread).child(fill(
                 Text::UnreadItems.get(language),
