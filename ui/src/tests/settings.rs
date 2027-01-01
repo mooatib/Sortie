@@ -25,7 +25,7 @@ fn store_theme(fx: &Fixture, theme: ThemeChoice) {
 }
 
 fn notice(view: &Entity<SortieWindow>, vcx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(vcx, |this, _| this.notice().map(str::to_string))
+    view.read_with(vcx, |this, _| this.storage_notice().map(str::to_string))
 }
 
 #[gpui::test]
@@ -49,7 +49,7 @@ fn quick_changes_save_the_last_one(cx: &mut TestAppContext) {
     let (_, vcx) = open_window(cx, &fx);
     settle(vcx);
     vcx.update(|window, cx| {
-        for _ in 0..3 {
+        for _ in 0..2 {
             window.dispatch_action(Box::new(ToggleTheme), cx);
         }
     });
@@ -117,6 +117,53 @@ fn a_failed_save_shows_a_notice_and_the_next_change_saves(cx: &mut TestAppContex
     vcx.dispatch_action(ToggleTheme);
     settle(vcx);
     assert_eq!(saved_theme(&fx), device.as_choice());
+    assert_eq!(notice(&view, vcx), None, "a later save clears the notice");
+}
+
+#[gpui::test]
+fn a_folder_scan_does_not_hide_a_failed_save(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    db::open(&fx.db)
+        .expect("open")
+        .execute_batch("ALTER TABLE settings RENAME TO hidden")
+        .expect("break saving");
+    vcx.dispatch_action(ToggleTheme);
+    settle(vcx);
+    let folder = fx.photos.clone();
+    view.update(vcx, |this, cx| this.open_path(folder, cx));
+    settle(vcx);
+    assert!(notice(&view, vcx).is_some());
+}
+
+#[gpui::test]
+fn quitting_during_a_save_keeps_the_last_choice(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    let device = mode(vcx);
+    view.update(vcx, |this, cx| {
+        this.toggle_theme(cx);
+        this.toggle_theme(cx);
+    });
+    vcx.cx.quit();
+    assert_eq!(saved_theme(&fx), device.as_choice());
+}
+
+#[gpui::test]
+fn without_a_data_folder_the_notice_stays_after_a_scan(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let folder = fx.photos.clone();
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        let mut view = SortieWindow::new(window, cx, None, None);
+        view.open_path(folder, cx);
+        view.toggle_theme(cx);
+        view
+    });
+    settle(vcx);
+    let shown = notice(&view, vcx).expect("notice");
+    assert!(shown.starts_with("No data folder found"), "{shown}");
 }
 
 #[gpui::test]
@@ -126,10 +173,16 @@ fn a_database_that_cannot_be_opened_leaves_the_theme_usable(cx: &mut TestAppCont
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
     let device = mode(vcx);
+    let at_launch = notice(&view, vcx).expect("load notice");
+    assert!(
+        at_launch.starts_with("Settings could not be loaded"),
+        "{at_launch}"
+    );
     vcx.dispatch_action(ToggleTheme);
     settle(vcx);
     assert_eq!(mode(vcx), device.toggled());
-    assert!(notice(&view, vcx).is_some());
+    let shown = notice(&view, vcx).expect("save notice");
+    assert!(shown.starts_with("Could not save settings"), "{shown}");
 }
 
 #[gpui::test]

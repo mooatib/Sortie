@@ -92,18 +92,6 @@ impl TrackedSettings {
     pub fn take_unsaved(&mut self) -> Vec<Setting> {
         std::mem::take(&mut self.unsaved)
     }
-
-    pub fn restore_unsaved(&mut self, failed: Vec<Setting>) {
-        for setting in failed {
-            if self
-                .unsaved
-                .iter()
-                .all(|newer| newer.key() != setting.key())
-            {
-                self.unsaved.push(setting);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -150,18 +138,5 @@ mod tests {
         settings.change(theme(ThemeChoice::Dark));
         assert_eq!(settings.take_unsaved(), vec![theme(ThemeChoice::Dark)]);
         assert!(settings.take_unsaved().is_empty());
-    }
-
-    #[test]
-    fn a_failed_save_is_kept_unless_the_setting_changed_again() {
-        let mut settings = TrackedSettings::default();
-        settings.change(theme(ThemeChoice::Light));
-        let failed = settings.take_unsaved();
-        settings.restore_unsaved(failed.clone());
-        assert_eq!(settings.take_unsaved(), failed);
-
-        settings.change(theme(ThemeChoice::Dark));
-        settings.restore_unsaved(failed);
-        assert_eq!(settings.take_unsaved(), vec![theme(ThemeChoice::Dark)]);
     }
 }

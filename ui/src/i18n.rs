@@ -100,6 +100,7 @@ pub enum Text {
     DecisionsNotLoaded,
     SaveChangesFailed,
     SaveSettingsFailed,
+    SettingsNotLoaded,
     NoDataFolder,
     ViewGrid,
     ViewList,
@@ -355,6 +356,11 @@ impl Text {
                 language,
                 "Could not save settings: {error}",
                 "Impossible d'enregistrer les réglages : {error}",
+            ),
+            Self::SettingsNotLoaded => pick(
+                language,
+                "Settings could not be loaded: {error}",
+                "Impossible de charger les réglages : {error}",
             ),
             Self::NoDataFolder => pick(
                 language,
@@ -829,6 +835,7 @@ mod tests {
         Text::DecisionsNotLoaded,
         Text::SaveChangesFailed,
         Text::SaveSettingsFailed,
+        Text::SettingsNotLoaded,
         Text::NoDataFolder,
         Text::ViewGrid,
         Text::ViewList,

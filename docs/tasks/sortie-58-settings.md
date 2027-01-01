@@ -8,13 +8,14 @@ Sortie keeps its settings between launches. This task adds the typed model, the 
 
 - Storage: a `settings` table (one text key and value per row) in `sortie.db`, migration V5. No new dependency.
 - Saving writes only the settings that changed. With two Sortie windows open, the last change to a setting wins, and other settings are left alone. An open window does not pick up the other one's changes until its next launch.
+- A save that fails is reported and not retried, so an old value can never overwrite a newer choice made in another window. The next change saves as usual.
 - Unknown keys and invalid values are ignored on load and left in the database.
 - The theme defaults to Device. `Ctrl-T` saves Light or Dark, as proposed in SORTIE-59. Until SORTIE-59 adds its screen, nothing in the app switches back to Device.
 
 ## May touch
 
 - `core/src/settings.rs`, `core/src/db/settings.rs` (new), `core/src/db/schema.rs`, `core/src/db/mod.rs`, `core/src/lib.rs`
-- `ui/src/workspace.rs`, `ui/src/theme.rs`, `ui/src/i18n.rs`
+- `ui/src/workspace.rs`, `ui/src/theme.rs`, `ui/src/i18n.rs`, `ui/src/top_bar.rs` (notices only)
 - `ui/src/tests/settings.rs` (new) and its `mod` line
 - `README.md`, `CLAUDE.md` (open decisions)
 

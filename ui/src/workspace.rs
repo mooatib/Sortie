@@ -1,4 +1,7 @@
+use std::future::{Future, poll_fn};
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
@@ -54,7 +57,8 @@ pub struct SortieWindow {
     database_starting: bool,
     flush_scheduled: bool,
     settings: TrackedSettings,
-    saving_settings: bool,
+    settings_write: Option<Task<Result<(), String>>>,
+    storage_notice: Option<String>,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
     tag_input: Entity<TagInput>,
@@ -87,12 +91,9 @@ impl SortieWindow {
 
         let quit_hook = cx.on_app_quit(|this, cx| {
             let save = this.save_pending(cx);
-            let settings = this.write_unsaved_settings(cx);
+            let settings = this.save_settings_on_quit(cx);
             async move {
-                if let Some(Err((_, message))) = match settings {
-                    Some(settings) => Some(settings.await),
-                    None => None,
-                } {
+                if let Err(message) = settings.await {
                     eprintln!("could not save settings on quit: {message}");
                 }
                 if let Some(Err((_, message))) = match save {
@@ -120,7 +121,7 @@ impl SortieWindow {
             .detach();
         }
 
-        let notice = match db_path {
+        let storage_notice = match db_path {
             Some(_) => None,
             None => Some(Text::NoDataFolder.get(Language::current(cx)).to_string()),
         };
@@ -155,12 +156,13 @@ impl SortieWindow {
             scanning: false,
             error_count: 0,
             skipped_symlinks: 0,
-            notice,
+            notice: None,
             database_starting: db_path.is_some(),
             db_path,
             flush_scheduled: false,
             settings: TrackedSettings::default(),
-            saving_settings: false,
+            settings_write: None,
+            storage_notice,
             picker_open: false,
             list,
             viewer,
@@ -494,12 +496,21 @@ impl SortieWindow {
     fn finish_startup(
         &mut self,
         lock: Option<InstanceLock>,
-        settings: Settings,
+        settings: Result<Settings, String>,
         cx: &mut Context<Self>,
     ) {
         self._instance_lock = lock;
         self.database_starting = false;
-        self.settings.finish_loading(settings);
+        match settings {
+            Ok(settings) => self.settings.finish_loading(settings),
+            Err(message) => {
+                self.storage_notice = Some(fill(
+                    Text::SettingsNotLoaded.get(Language::current(cx)),
+                    &[("error", message.as_str())],
+                ));
+                cx.notify();
+            }
+        }
         if let Some(mode) = Mode::chosen(self.settings.current().theme) {
             cx.set_global(mode);
             cx.notify();
@@ -690,46 +701,62 @@ impl SortieWindow {
     }
 
     fn save_settings(&mut self, cx: &mut Context<Self>) {
-        if self.database_starting || self.saving_settings {
+        if self.database_starting || self.settings_write.is_some() {
             return;
         }
-        let Some(save) = self.write_unsaved_settings(cx) else {
+        let Some(db_path) = self.db_path.clone() else {
             return;
         };
-        self.saving_settings = true;
-        let language = Language::current(cx);
+        let unsaved = self.settings.take_unsaved();
+        if unsaved.is_empty() {
+            return;
+        }
+        self.settings_write =
+            Some(cx.background_spawn(async move { store_settings(&db_path, &unsaved) }));
         cx.spawn(async move |this, cx| {
-            let result = save.await;
-            let _ = this.update(cx, |this, cx| {
-                this.saving_settings = false;
-                match result {
-                    Ok(()) => this.save_settings(cx),
-                    Err((unsaved, message)) => {
-                        this.settings.restore_unsaved(unsaved);
-                        let notice = fill(
-                            Text::SaveSettingsFailed.get(language),
-                            &[("error", message.as_str())],
-                        );
-                        this.show_notice(notice, cx);
-                    }
-                }
-            });
+            let finished = poll_fn(|task_cx| {
+                this.update(cx, |this, _| match &mut this.settings_write {
+                    Some(write) => Pin::new(write).poll(task_cx).map(Some),
+                    None => Poll::Ready(None),
+                })
+                .unwrap_or(Poll::Ready(None))
+            })
+            .await;
+            if let Some(result) = finished {
+                let _ = this.update(cx, |this, cx| this.finish_settings_write(result, cx));
+            }
         })
         .detach();
     }
 
-    fn write_unsaved_settings(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<Task<SettingsSaveResult>> {
-        let db_path = self.db_path.clone()?;
+    fn finish_settings_write(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.settings_write = None;
+        self.storage_notice = result.err().map(|message| {
+            fill(
+                Text::SaveSettingsFailed.get(Language::current(cx)),
+                &[("error", message.as_str())],
+            )
+        });
+        cx.notify();
+        self.save_settings(cx);
+    }
+
+    fn save_settings_on_quit(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let Some(db_path) = self.db_path.clone() else {
+            return Task::ready(Ok(()));
+        };
+        let in_flight = self.settings_write.take();
         let unsaved = self.settings.take_unsaved();
-        if unsaved.is_empty() {
-            return None;
-        }
-        Some(cx.background_spawn(async move {
-            store_settings(&db_path, &unsaved).map_err(|message| (unsaved, message))
-        }))
+        cx.background_spawn(async move {
+            let earlier = match in_flight {
+                Some(write) => write.await,
+                None => Ok(()),
+            };
+            if unsaved.is_empty() {
+                return earlier;
+            }
+            store_settings(&db_path, &unsaved)
+        })
     }
 
     pub(crate) fn folder(&self) -> Option<&PathBuf> {
@@ -760,6 +787,14 @@ impl SortieWindow {
         self.notice.as_deref()
     }
 
+    pub(crate) fn notices(&self) -> impl Iterator<Item = &str> {
+        self.notice().into_iter().chain(self.storage_notice())
+    }
+
+    pub(crate) fn storage_notice(&self) -> Option<&str> {
+        self.storage_notice.as_deref()
+    }
+
     pub(crate) fn list(&self) -> &Entity<FileListView> {
         &self.list
     }
@@ -774,19 +809,14 @@ struct ScanOutcome {
 
 type SaveResult = Result<(), (Vec<Change>, String)>;
 
-type SettingsSaveResult = Result<(), (Vec<Setting>, String)>;
-
-fn prepare_database(db_path: &std::path::Path) -> (Option<InstanceLock>, Settings) {
+fn prepare_database(db_path: &std::path::Path) -> (Option<InstanceLock>, Result<Settings, String>) {
     let lock = InstanceLock::try_acquire(db_path).unwrap_or_else(|err| {
         eprintln!("could not take the instance lock: {err}");
         None
     });
     let settings = db::open(db_path)
         .and_then(|conn| load_settings(&conn))
-        .unwrap_or_else(|err| {
-            eprintln!("could not load the settings: {err}");
-            Settings::default()
-        });
+        .map_err(|err| err.to_string());
     (lock, settings)
 }
 
