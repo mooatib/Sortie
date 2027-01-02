@@ -1,14 +1,17 @@
 use std::fs;
+use std::future::pending;
+use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, WindowAppearance};
 use sortie_core::db;
 use sortie_core::db::settings::{load_settings, save_settings};
-use sortie_core::{Setting, ThemeChoice};
+use sortie_core::{Setting, Settings, ThemeChoice};
 
 use super::{Fixture, open_window, settle};
 use crate::SortieWindow;
 use crate::actions::ToggleTheme;
 use crate::theme::Mode;
+use crate::workspace::{preload_settings, within_preload_limit};
 
 fn mode(vcx: &mut VisualTestContext) -> Mode {
     vcx.update(|_, cx| Mode::current(cx))
@@ -205,4 +208,157 @@ fn a_second_window_does_not_undo_the_theme_saved_by_the_first(cx: &mut TestAppCo
     let chosen_last = mode(vcx).as_choice();
     assert_ne!(chosen_last, chosen_first);
     assert_eq!(saved_theme(&fx), chosen_last);
+}
+
+fn preloaded(cx: &mut TestAppContext, fx: &Fixture) -> Option<Settings> {
+    let executor = cx.executor();
+    let db = fx.db.clone();
+    let read = cx
+        .foreground_executor()
+        .spawn(async move { preload_settings(db, &executor).await });
+    cx.foreground_executor().block_test(read)
+}
+
+#[gpui::test]
+fn a_saved_theme_is_shown_before_the_settings_are_loaded(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    store_theme(&fx, ThemeChoice::Dark);
+    let settings = preloaded(cx, &fx).expect("saved settings");
+    let db = fx.db.clone();
+    let shown = cx.update(|cx| {
+        cx.open_window(Default::default(), |window, cx| {
+            cx.new(|cx| {
+                assert_eq!(window.appearance(), WindowAppearance::Light);
+                let mut view = SortieWindow::new(window, cx, Some(db), None);
+                view.use_preloaded_settings(settings, cx);
+                view
+            })
+        })
+        .expect("window");
+        Mode::current(cx)
+    });
+    assert_eq!(shown, Mode::Dark);
+}
+
+#[gpui::test]
+fn the_stored_choice_replaces_an_outdated_preloaded_one(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    store_theme(&fx, ThemeChoice::Device);
+    let db = fx.db.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let mut view = SortieWindow::new(window, cx, Some(db), None);
+        view.use_preloaded_settings(
+            Settings {
+                theme: ThemeChoice::Dark,
+            },
+            cx,
+        );
+        assert_eq!(Mode::current(cx), Mode::Dark);
+        view
+    });
+    settle(vcx);
+    assert_eq!(mode(vcx), Mode::Light);
+}
+
+#[gpui::test]
+fn a_change_made_during_startup_wins_over_the_preloaded_choice(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    store_theme(&fx, ThemeChoice::Dark);
+    let db = fx.db.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let mut view = SortieWindow::new(window, cx, Some(db), None);
+        view.use_preloaded_settings(
+            Settings {
+                theme: ThemeChoice::Dark,
+            },
+            cx,
+        );
+        view.choose_theme(ThemeChoice::Device, cx);
+        view
+    });
+    settle(vcx);
+    assert_eq!(mode(vcx), Mode::Light);
+    assert_eq!(saved_theme(&fx), ThemeChoice::Device);
+}
+
+#[gpui::test]
+fn an_unreadable_database_preloads_nothing(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    fs::create_dir_all(&fx.db).expect("folder in the way of the database");
+    assert_eq!(preloaded(cx, &fx), None);
+}
+
+#[gpui::test]
+fn a_slow_database_delays_the_window_by_half_a_second_at_most(cx: &mut TestAppContext) {
+    let executor = cx.executor();
+    let waiting = cx
+        .foreground_executor()
+        .spawn(async move { within_preload_limit(pending(), &executor).await });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(499));
+    cx.run_until_parked();
+    assert!(!waiting.is_ready());
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    assert!(waiting.is_ready());
+    assert_eq!(cx.foreground_executor().block_test(waiting), None);
+}
+
+fn change_system_theme(
+    view: &Entity<SortieWindow>,
+    vcx: &mut VisualTestContext,
+    appearance: WindowAppearance,
+) {
+    view.update(vcx, |this, cx| {
+        this.system_appearance_changed(appearance, cx);
+    });
+    settle(vcx);
+}
+
+#[gpui::test]
+fn the_device_choice_follows_system_changes(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    assert_eq!(mode(vcx), Mode::Light);
+    change_system_theme(&view, vcx, WindowAppearance::Dark);
+    assert_eq!(mode(vcx), Mode::Dark);
+    change_system_theme(&view, vcx, WindowAppearance::VibrantLight);
+    assert_eq!(mode(vcx), Mode::Light);
+    assert_eq!(saved_theme(&fx), ThemeChoice::Device);
+}
+
+#[gpui::test]
+fn light_and_dark_ignore_system_changes_until_device_is_chosen(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = open_window(cx, &fx);
+    settle(vcx);
+    for (choice, opposite) in [
+        (ThemeChoice::Light, WindowAppearance::Dark),
+        (ThemeChoice::Dark, WindowAppearance::Light),
+    ] {
+        view.update(vcx, |this, cx| this.choose_theme(choice, cx));
+        settle(vcx);
+        let chosen = mode(vcx);
+        change_system_theme(&view, vcx, opposite);
+        assert_eq!(mode(vcx), chosen, "{choice:?}");
+        assert_eq!(saved_theme(&fx), choice);
+
+        view.update(vcx, |this, cx| this.choose_theme(ThemeChoice::Device, cx));
+        assert_eq!(mode(vcx), Mode::from_appearance(opposite), "{choice:?}");
+    }
+}
+
+#[gpui::test]
+fn the_window_reports_its_appearance_to_the_view(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let db = fx.db.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let mut view = SortieWindow::new(window, cx, Some(db), None);
+        view.system_appearance_changed(WindowAppearance::Dark, cx);
+        assert_eq!(Mode::current(cx), Mode::Dark);
+        view
+    });
+    settle(vcx);
+    assert_eq!(mode(vcx), Mode::Light);
 }

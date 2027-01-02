@@ -21,7 +21,7 @@ use gpui::{App, KeyBinding};
 pub use actions::*;
 pub use i18n::Language;
 pub use trash::install_os_trash;
-pub use workspace::SortieWindow;
+pub use workspace::{SortieWindow, preload_settings};
 
 #[cfg(target_os = "macos")]
 const OPEN_FOLDER_KEY: &str = "cmd-o";

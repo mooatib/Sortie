@@ -5,8 +5,9 @@ use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    ClickEvent, Context, Div, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
-    Subscription, Task, Window, div, prelude::*, px,
+    BackgroundExecutor, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FutureExt,
+    MouseButton, PathPromptOptions, Subscription, Task, Window, WindowAppearance, div, prelude::*,
+    px,
 };
 use sortie_core::db::{
     self, DbError, load::pair_rows, load::states_for, recent::record_opened,
@@ -15,8 +16,8 @@ use sortie_core::db::{
 use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, Setting,
-    Settings, SortKey, SortOrder, TrackedSettings, keep_items, normalize_tag, read_metadata,
-    reject_items, scan,
+    Settings, SortKey, SortOrder, ThemeChoice, TrackedSettings, keep_items, normalize_tag,
+    read_metadata, reject_items, scan,
 };
 
 use crate::actions::{
@@ -41,6 +42,8 @@ use crate::{decision_bar, filter_row, right_panel, top_bar};
 
 const FLUSH_DELAY: Duration = Duration::from_millis(500);
 
+const PRELOAD_LIMIT: Duration = Duration::from_millis(500);
+
 const PREFETCH_RADIUS: usize = 1;
 
 pub struct SortieWindow {
@@ -57,6 +60,7 @@ pub struct SortieWindow {
     database_starting: bool,
     flush_scheduled: bool,
     settings: TrackedSettings,
+    system_mode: Mode,
     settings_write: Option<Task<Result<(), String>>>,
     storage_notice: Option<String>,
     list: Entity<FileListView>,
@@ -71,6 +75,7 @@ pub struct SortieWindow {
     details_open: bool,
     shortcut_help_focus: FocusHandle,
     focus: FocusHandle,
+    _appearance_hook: Subscription,
     _quit_hook: Subscription,
     _instance_lock: Option<InstanceLock>,
     _selection_hook: Subscription,
@@ -85,7 +90,12 @@ impl SortieWindow {
         db_path: Option<PathBuf>,
         thumbnail_dir: Option<PathBuf>,
     ) -> Self {
-        cx.set_global(Mode::from_appearance(window.appearance()));
+        let settings = TrackedSettings::default();
+        let system_mode = Mode::from_appearance(window.appearance());
+        cx.set_global(Mode::resolve(settings.current().theme, system_mode));
+        let appearance_hook = cx.observe_window_appearance(window, |this, window, cx| {
+            this.system_appearance_changed(window.appearance(), cx);
+        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -160,7 +170,8 @@ impl SortieWindow {
             database_starting: db_path.is_some(),
             db_path,
             flush_scheduled: false,
-            settings: TrackedSettings::default(),
+            settings,
+            system_mode,
             settings_write: None,
             storage_notice,
             picker_open: false,
@@ -176,6 +187,7 @@ impl SortieWindow {
             details_open: false,
             shortcut_help_focus: cx.focus_handle(),
             focus,
+            _appearance_hook: appearance_hook,
             _quit_hook: quit_hook,
             _instance_lock: None,
             _selection_hook: selection_hook,
@@ -377,11 +389,36 @@ impl SortieWindow {
     }
 
     pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = Mode::current(cx).toggled();
-        cx.set_global(next);
-        self.settings.change(Setting::Theme(next.as_choice()));
+        self.choose_theme(Mode::current(cx).toggled().as_choice(), cx);
+    }
+
+    pub(crate) fn choose_theme(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
+        self.settings.change(Setting::Theme(choice));
+        self.apply_theme(cx);
         self.save_settings(cx);
         cx.notify();
+    }
+
+    pub(crate) fn system_appearance_changed(
+        &mut self,
+        appearance: WindowAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        self.system_mode = Mode::from_appearance(appearance);
+        self.apply_theme(cx);
+    }
+
+    fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let mode = Mode::resolve(self.settings.current().theme, self.system_mode);
+        if mode != Mode::current(cx) {
+            cx.set_global(mode);
+            cx.notify();
+        }
+    }
+
+    pub fn use_preloaded_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        self.settings.finish_loading(settings);
+        self.apply_theme(cx);
     }
 
     pub(crate) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
@@ -511,10 +548,7 @@ impl SortieWindow {
                 cx.notify();
             }
         }
-        if let Some(mode) = Mode::chosen(self.settings.current().theme) {
-            cx.set_global(mode);
-            cx.notify();
-        }
+        self.apply_theme(cx);
         self.save_settings(cx);
         if let Some(folder) = self.folder.clone() {
             self.scan(folder, cx);
@@ -814,10 +848,28 @@ fn prepare_database(db_path: &std::path::Path) -> (Option<InstanceLock>, Result<
         eprintln!("could not take the instance lock: {err}");
         None
     });
-    let settings = db::open(db_path)
+    (lock, read_settings(db_path))
+}
+
+fn read_settings(db_path: &std::path::Path) -> Result<Settings, String> {
+    db::open(db_path)
         .and_then(|conn| load_settings(&conn))
-        .map_err(|err| err.to_string());
-    (lock, settings)
+        .map_err(|err| err.to_string())
+}
+
+pub async fn preload_settings(db_path: PathBuf, executor: &BackgroundExecutor) -> Option<Settings> {
+    let read = executor.spawn(async move { read_settings(&db_path).ok() });
+    within_preload_limit(read, executor).await
+}
+
+pub(crate) async fn within_preload_limit(
+    read: impl Future<Output = Option<Settings>>,
+    executor: &BackgroundExecutor,
+) -> Option<Settings> {
+    read.with_timeout(PRELOAD_LIMIT, executor)
+        .await
+        .ok()
+        .flatten()
 }
 
 fn store_settings(db_path: &std::path::Path, changed: &[Setting]) -> Result<(), String> {

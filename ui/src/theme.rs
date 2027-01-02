@@ -24,11 +24,11 @@ impl Mode {
         }
     }
 
-    pub fn chosen(choice: ThemeChoice) -> Option<Self> {
+    pub fn resolve(choice: ThemeChoice, system: Self) -> Self {
         match choice {
-            ThemeChoice::Device => None,
-            ThemeChoice::Light => Some(Self::Light),
-            ThemeChoice::Dark => Some(Self::Dark),
+            ThemeChoice::Device => system,
+            ThemeChoice::Light => Self::Light,
+            ThemeChoice::Dark => Self::Dark,
         }
     }
 
@@ -278,6 +278,15 @@ mod tests {
         );
         assert_eq!(Mode::Dark.toggled(), Mode::Light);
         assert_eq!(Mode::Light.toggled(), Mode::Dark);
+    }
+
+    #[test]
+    fn only_the_device_choice_depends_on_the_system() {
+        for system in [Mode::Light, Mode::Dark] {
+            assert_eq!(Mode::resolve(ThemeChoice::Device, system), system);
+            assert_eq!(Mode::resolve(ThemeChoice::Light, system), Mode::Light);
+            assert_eq!(Mode::resolve(ThemeChoice::Dark, system), Mode::Dark);
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    const ALL: [Self; 3] = [Self::Device, Self::Light, Self::Dark];
+    pub const ALL: [Self; 3] = [Self::Device, Self::Light, Self::Dark];
 
     fn stored(self) -> &'static str {
         match self {
