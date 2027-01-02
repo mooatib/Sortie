@@ -19,6 +19,7 @@ Every shortcut can be changed from a Shortcuts section in Settings. Key bindings
 - An action can have no key. It is then saved as such, shown as "None" in Settings, left out of key hints, and can be given a key again.
 - Only differences from the defaults are saved, one row per action in the existing `settings` table (`shortcut.<name>`). Choosing the default again, or resetting, deletes the row.
 - Saved values are checked when loaded. An unknown action or unreadable key is ignored and the default is used. If a saved key meets another action's default, the saved key wins and the other action has no key. If two saved keys collide, the first in table order keeps it and the other falls back to its default if free, otherwise to no key. The result never depends on row order.
+- The `?` button in the top bar is removed, because Settings lists the same keys. The help and its `?` key stay, and a "View all shortcuts" button in Settings opens the help whatever its key is.
 - Settings stays reachable from its top bar button, which does not depend on any shortcut.
 
 ## May touch

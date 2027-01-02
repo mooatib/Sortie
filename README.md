@@ -21,7 +21,7 @@ organize everything in a single previewed, undoable batch.
 - Filters by decision, rating, label and tag.
 - Info panel with file metadata (EXIF and basic file information).
 - Process (`Ctrl-E`, `Cmd-E` on macOS): preview the plan, then Copy, Move or Organize in place into folders. Rejected files go to a `_rejected` folder. Tags, ratings and labels are written as XMP sidecars. Every run is journaled and can be undone.
-- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale).
+- Keyboard shortcut help overlay (`?`, or View all shortcuts in Settings), English and French UI (chosen from the system locale).
 - Settings screen (`Ctrl-,`, `Cmd-,` on macOS): set the theme to System (follows your desktop), Light or Dark. The choice is remembered.
 - Every keyboard shortcut can be changed in Settings. If the new key is already in use, Sortie says by what and asks before replacing it.
 - Decisions, ratings, labels and tags are stored in a local SQLite database and survive restarts.

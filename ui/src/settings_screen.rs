@@ -25,6 +25,7 @@ const LABEL_WIDTH: f32 = 140.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingRow {
     Theme,
+    ShowAllShortcuts,
     Shortcut(Shortcut),
     ResetAll,
 }
@@ -41,11 +42,15 @@ fn items() -> Vec<Item> {
         let rows = shortcuts.map(|shortcut| Item::Row(SettingRow::Shortcut(shortcut)));
         std::iter::once(Item::SectionTitle(title)).chain(rows)
     });
-    [Item::Row(SettingRow::Theme), Item::ShortcutsTitle]
-        .into_iter()
-        .chain(shortcuts)
-        .chain([Item::Row(SettingRow::ResetAll)])
-        .collect()
+    [
+        Item::Row(SettingRow::Theme),
+        Item::ShortcutsTitle,
+        Item::Row(SettingRow::ShowAllShortcuts),
+    ]
+    .into_iter()
+    .chain(shortcuts)
+    .chain([Item::Row(SettingRow::ResetAll)])
+    .collect()
 }
 
 fn setting_rows() -> Vec<SettingRow> {
@@ -156,8 +161,8 @@ pub fn render(
         .on_action(cx.listener(|this, _: &PreviousSettingChoice, _window, cx| {
             step_choice(this, false, cx);
         }))
-        .on_action(cx.listener(|this, _: &ConfirmSetting, _window, cx| {
-            confirm(this, cx);
+        .on_action(cx.listener(|this, _: &ConfirmSetting, window, cx| {
+            confirm(this, window, cx);
         }))
         .on_action(cx.listener(|this, _: &ResetSetting, _window, cx| {
             reset(this, cx);
@@ -224,6 +229,9 @@ fn render_item(
         Item::ShortcutsTitle => shortcut_settings::title(cx).px_2().pt_3(),
         Item::SectionTitle(text) => shortcut_settings::section_title(text, cx).px_2().pt_3(),
         Item::Row(SettingRow::Theme) => theme_setting(view, window, cx),
+        Item::Row(SettingRow::ShowAllShortcuts) => {
+            shortcut_settings::show_all_row(view, window, cx)
+        }
         Item::Row(SettingRow::Shortcut(shortcut)) => {
             shortcut_settings::row(view, shortcut, window, cx)
         }
@@ -271,7 +279,7 @@ fn releases_confirm(event: &KeyUpEvent) -> bool {
     released == Some(FixedKey::SettingsConfirm.key())
 }
 
-fn confirm(view: &mut SortieWindow, cx: &mut Context<SortieWindow>) {
+fn confirm(view: &mut SortieWindow, window: &mut Window, cx: &mut Context<SortieWindow>) {
     if !view.settings_screen.press_confirm() {
         return;
     }
@@ -281,6 +289,7 @@ fn confirm(view: &mut SortieWindow, cx: &mut Context<SortieWindow>) {
     }
     match view.settings_screen.row {
         SettingRow::Theme => {}
+        SettingRow::ShowAllShortcuts => view.toggle_shortcut_help(window, cx),
         SettingRow::Shortcut(shortcut) => shortcut_settings::start_recording(view, shortcut, cx),
         SettingRow::ResetAll => shortcut_settings::reset_all(view, cx),
     }

@@ -148,11 +148,13 @@ fn filter_row_opens_filters_and_clears(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn process_and_help_have_buttons(cx: &mut TestAppContext) {
+fn process_has_a_button_and_help_opens_with_its_key(cx: &mut TestAppContext) {
     let fx = Fixture::new(&FILES);
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
-    click(vcx, "open-help");
+    assert!(vcx.debug_bounds("open-help").is_none());
+    vcx.simulate_keystrokes("?");
+    settle(vcx);
     assert!(view.read_with(vcx, |this, _| this.shortcut_help));
     vcx.simulate_keystrokes("escape");
     settle(vcx);
@@ -189,7 +191,6 @@ fn top_bar_groups_filters_views_and_options(cx: &mut TestAppContext) {
         "view-list",
         "open-process",
         "open-settings",
-        "open-help",
     ];
     let bounds = order.map(|selector| vcx.debug_bounds(selector).expect("control is shown"));
     for pair in bounds.windows(2) {

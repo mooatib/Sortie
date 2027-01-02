@@ -355,6 +355,27 @@ fn place_name(place: Place) -> Text {
     }
 }
 
+pub fn show_all_row(view: &SortieWindow, window: &Window, cx: &mut Context<SortieWindow>) -> Div {
+    let palette = Palette::current(cx);
+    let focused = view
+        .settings_screen
+        .shows_focus(SettingRow::ShowAllShortcuts, window);
+    let key = key_text(Shortcut::ToggleShortcutHelp, cx);
+    focus_border(div(), palette, focused)
+        .max_w(px(ROW_MAX_WIDTH))
+        .flex()
+        .flex_row()
+        .child(
+            button(palette, "shortcuts-show-all", false)
+                .debug_selector(|| "shortcuts-show-all".into())
+                .child(Text::ShowAllShortcuts.get(Language::current(cx)))
+                .children(key.map(|key| key_hint(palette, key)))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.toggle_shortcut_help(window, cx);
+                })),
+        )
+}
+
 pub fn reset_all_row(view: &SortieWindow, window: &Window, cx: &mut Context<SortieWindow>) -> Div {
     let palette = Palette::current(cx);
     let focused = view

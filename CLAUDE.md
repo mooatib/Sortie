@@ -73,7 +73,7 @@ The design system is the code: `ui/src/theme.rs` (colours) and `ui/src/controls.
   - State: `selection` for selected or active, `cursor` for the current row in the list, `accent` for focus.
   - Meaning: `warning` when something needs attention, `error` for a failure, `decision_*`, `rating` and `label_*` only for those marks.
   - Never show a state by colour alone. Pair it with text, a symbol or a tooltip.
-- **Controls:** use `button`, `primary_button`, `quiet_button` (secondary options such as settings and help), `segments` with `segment` (one choice out of a few), `popup`, `menu_row`, `key_hint` and `hint`. When the same styling is needed a second time, move it to `controls.rs`.
+- **Controls:** use `button`, `primary_button`, `quiet_button` (secondary options such as settings), `segments` with `segment` (one choice out of a few), `popup`, `menu_row`, `key_hint` and `hint`. When the same styling is needed a second time, move it to `controls.rs`.
   - At most one `primary_button` per screen, for its main next step, and only while that step is available. Otherwise use `button`.
   - Pass the active or highlighted state to the control. Do not override its background.
   - Unavailable buttons stay visible at 0.4 opacity, and their handler does nothing.

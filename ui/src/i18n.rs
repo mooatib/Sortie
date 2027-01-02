@@ -276,6 +276,7 @@ pub enum Text {
     RecordingHint,
     ResetShortcut,
     ResetAllShortcuts,
+    ShowAllShortcuts,
     ReplaceShortcut,
     KeyIsUsed,
     KeyIsFixed,
@@ -905,6 +906,9 @@ impl Text {
             Self::PressKey => pick(language, "Press a key", "Appuyez sur une touche"),
             Self::RecordingHint => pick(language, "{key}: cancel", "{key} : annuler"),
             Self::ResetShortcut => pick(language, "Reset", "Rétablir"),
+            Self::ShowAllShortcuts => {
+                pick(language, "View all shortcuts", "Voir tous les raccourcis")
+            }
             Self::ResetAllShortcuts => pick(
                 language,
                 "Reset all shortcuts",
@@ -1229,6 +1233,7 @@ mod tests {
         Text::RecordingHint,
         Text::ResetShortcut,
         Text::ResetAllShortcuts,
+        Text::ShowAllShortcuts,
         Text::ReplaceShortcut,
         Text::KeyIsUsed,
         Text::KeyIsFixed,

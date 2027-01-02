@@ -75,10 +75,7 @@ fn separator(palette: Palette) -> Div {
 }
 
 fn options(cx: &mut Context<SortieWindow>) -> Div {
-    cluster()
-        .gap_1()
-        .child(settings_button(cx))
-        .child(help_button(cx))
+    cluster().gap_1().child(settings_button(cx))
 }
 
 fn process_button(decided: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
@@ -297,19 +294,6 @@ fn settings_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
         .child(settings_icon(palette))
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.show_settings(window, cx);
-        }))
-}
-
-fn help_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
-    option_button(Palette::current(cx), "open-help")
-        .tooltip(hint(text_with_key(
-            Text::ShortcutsTitle,
-            Shortcut::ToggleShortcutHelp,
-            cx,
-        )))
-        .child("?")
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.toggle_shortcut_help(window, cx);
         }))
 }
 

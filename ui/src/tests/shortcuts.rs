@@ -84,7 +84,7 @@ fn kept(view: &Entity<SortieWindow>, vcx: &mut VisualTestContext) -> usize {
 }
 
 fn open_row(vcx: &mut VisualTestContext, shortcut: Shortcut) {
-    let steps = 1 + shortcut_sections()
+    let steps = 2 + shortcut_sections()
         .flat_map(|(_, shortcuts)| shortcuts)
         .position(|listed| listed == shortcut)
         .expect("listed");
@@ -232,7 +232,7 @@ fn one_shortcut_or_all_can_be_reset(cx: &mut TestAppContext) {
     assert_eq!(held(&view, vcx, Shortcut::ZoomIn), None);
     assert_eq!(stored(&fx, "shortcut.keep"), None);
 
-    for _ in Shortcut::ALL {
+    for _ in 0..=Shortcut::ALL.len() {
         vcx.simulate_keystrokes("down");
     }
     press(vcx, "enter");
@@ -365,16 +365,16 @@ fn recording_runs_no_action_and_escape_cancels(cx: &mut TestAppContext) {
 fn a_click_elsewhere_or_closing_ends_the_recording(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg"]);
     let (view, vcx) = ready(cx, &fx);
-    open_row(vcx, Shortcut::MarkKeep);
+    open_row(vcx, Shortcut::MarkUndecided);
     press(vcx, "enter");
     click(vcx, "row-shortcut.reject");
     assert!(idle(&view, vcx));
     press(vcx, "enter");
-    click(vcx, "key-shortcut.undecided");
+    click(vcx, "key-shortcut.keep");
     view.read_with(vcx, |this, _| {
         assert_eq!(
             this.settings_screen.edit,
-            Edit::Recording(Shortcut::MarkUndecided)
+            Edit::Recording(Shortcut::MarkKeep)
         );
     });
     click(vcx, "settings-close");
@@ -435,8 +435,35 @@ fn settings_open_from_the_top_bar_without_any_shortcut(cx: &mut TestAppContext) 
     assert!(!is_open(vcx));
     click(vcx, "open-settings");
     assert!(is_open(vcx));
-    press(vcx, "down enter i");
+    press(vcx, "down down enter i");
     assert_eq!(held(&view, vcx, Shortcut::SelectUp).as_deref(), Some("i"));
+}
+
+#[gpui::test]
+fn all_shortcuts_can_be_viewed_from_settings_without_their_key(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    give(&view, vcx, Shortcut::ToggleShortcutHelp, "none");
+    for language in [Language::En, Language::Fr] {
+        vcx.update(|window, cx| {
+            cx.set_global(language);
+            window.refresh();
+        });
+        click(vcx, "open-settings");
+        click(vcx, "shortcuts-show-all");
+        assert!(view.read_with(vcx, |this, _| this.shortcut_help));
+        assert!(!is_open(vcx), "help replaces Settings");
+        press(vcx, "escape");
+
+        click(vcx, "open-settings");
+        press(vcx, "down enter");
+        assert!(view.read_with(vcx, |this, _| this.shortcut_help));
+        press(vcx, "escape");
+        assert!(!view.read_with(vcx, |this, _| this.shortcut_help));
+    }
+    let before = kept(&view, vcx);
+    press(vcx, "p");
+    assert_eq!(kept(&view, vcx), before + 1, "focus is back on the window");
 }
 
 #[gpui::test]
@@ -457,6 +484,7 @@ fn every_row_scrolls_into_view_when_focused(cx: &mut TestAppContext) {
             listed.iter().collect::<HashSet<_>>().len(),
             Shortcut::ALL.len()
         );
+        press(vcx, "down");
         for shortcut in listed {
             press(vcx, "down enter escape");
             let selector: &'static str =
@@ -613,7 +641,7 @@ fn resetting_unchanged_shortcuts_does_nothing(cx: &mut TestAppContext) {
     let (view, vcx) = ready(cx, &fx);
     break_saving(&fx);
     click(vcx, "open-settings");
-    press(vcx, &vec!["down"; Shortcut::ALL.len() + 1].join(" "));
+    press(vcx, &vec!["down"; Shortcut::ALL.len() + 2].join(" "));
     press(vcx, "enter");
     assert!(view.read_with(vcx, |this, _| this.storage_notice().is_none()));
 }
