@@ -2,7 +2,7 @@ use gpui::{ClickEvent, Context, Div, Stateful, Window, div, prelude::*, px};
 use sortie_core::{ThemeChoice, neighbour};
 
 use crate::actions::{CloseSettings, NextSettingChoice, PreviousSettingChoice};
-use crate::controls::{button, key_hint, screen_header, segment, segments};
+use crate::controls::{button, screen_header, segment, segments};
 use crate::i18n::{Language, Text};
 use crate::theme::Palette;
 use crate::workspace::SortieWindow;
@@ -102,8 +102,7 @@ fn theme_setting(view: &SortieWindow, window: &Window, cx: &mut Context<SortieWi
                             group.border_color(palette.accent)
                         })
                         .children(choices),
-                )
-                .child(key_hint(palette, "← →")),
+                ),
         )
         .child(
             div()
