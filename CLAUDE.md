@@ -60,6 +60,7 @@ This app moves and renames users' files. A bug here loses data.
 - Keep view state in GPUI entities, and keep domain state in `sortie-core` types that the entities hold. Notify/re-render only when state actually changes.
 - Long-running or blocking work goes through GPUI's async/background executors, never inline in a render or event handler.
 - Drive the UI through actions and keybindings rather than ad hoc handlers where possible.
+- Every key lives in the tables of `core/src/shortcuts.rs` (`Shortcut` can be changed by the user, `FixedKey` cannot). A new shortcut needs a table line, its GPUI action and name in `ui/src/shortcuts.rs`, and a row in `ui/src/shortcut_help.rs`. Never call `KeyBinding::new` or write a key name in a view: use `key_text` and `key_label`.
 - No UI component library: components are built on plain GPUI. Before hand-building one, look at how zed's own crates (e.g. `../vendor/zed/crates/ui`) build a similar component and follow that pattern. Do not depend on zed's `ui` crate without discussing it.
 
 ## UI style
