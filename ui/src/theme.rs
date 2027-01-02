@@ -17,25 +17,11 @@ impl Mode {
         }
     }
 
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
-        }
-    }
-
-    pub fn chosen(choice: ThemeChoice) -> Option<Self> {
+    pub fn resolve(choice: ThemeChoice, system: Self) -> Self {
         match choice {
-            ThemeChoice::Device => None,
-            ThemeChoice::Light => Some(Self::Light),
-            ThemeChoice::Dark => Some(Self::Dark),
-        }
-    }
-
-    pub fn as_choice(self) -> ThemeChoice {
-        match self {
-            Self::Light => ThemeChoice::Light,
-            Self::Dark => ThemeChoice::Dark,
+            ThemeChoice::System => system,
+            ThemeChoice::Light => Self::Light,
+            ThemeChoice::Dark => Self::Dark,
         }
     }
 
@@ -265,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_follows_the_os_appearance_and_toggles() {
+    fn mode_follows_the_os_appearance() {
         assert_eq!(Mode::from_appearance(WindowAppearance::Light), Mode::Light);
         assert_eq!(
             Mode::from_appearance(WindowAppearance::VibrantLight),
@@ -276,8 +262,15 @@ mod tests {
             Mode::from_appearance(WindowAppearance::VibrantDark),
             Mode::Dark
         );
-        assert_eq!(Mode::Dark.toggled(), Mode::Light);
-        assert_eq!(Mode::Light.toggled(), Mode::Dark);
+    }
+
+    #[test]
+    fn only_the_system_choice_follows_the_system() {
+        for system in [Mode::Light, Mode::Dark] {
+            assert_eq!(Mode::resolve(ThemeChoice::System, system), system);
+            assert_eq!(Mode::resolve(ThemeChoice::Light, system), Mode::Light);
+            assert_eq!(Mode::resolve(ThemeChoice::Dark, system), Mode::Dark);
+        }
     }
 
     #[test]

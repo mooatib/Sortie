@@ -40,7 +40,6 @@ fn pick(language: Language, en: &'static str, fr: &'static str) -> &'static str 
 pub enum Text {
     SortBy,
     ViewPhoto,
-    SwitchTheme,
     ProcessButton,
     FileDetails,
     ZoomFit,
@@ -146,7 +145,6 @@ pub enum Text {
     DescRunProcess,
     DescUndo,
     DescHelp,
-    DescTheme,
     DescEscape,
     ProcessTitle,
     PresetDateTag,
@@ -226,6 +224,12 @@ pub enum Text {
     CannotCreate,
     RunStoppedUnexpectedly,
     CloseWhileBusy,
+    SettingsTitle,
+    ThemeSetting,
+    ThemeSystem,
+    ThemeLight,
+    ThemeDark,
+    DescSettings,
 }
 
 impl Text {
@@ -233,7 +237,6 @@ impl Text {
         match self {
             Self::SortBy => pick(language, "Sort by", "Trier par"),
             Self::ViewPhoto => pick(language, "Photo", "Photo"),
-            Self::SwitchTheme => pick(language, "Switch theme", "Changer de thème"),
             Self::ProcessButton => pick(language, "Process…", "Traiter…"),
             Self::FileDetails => pick(language, "File details", "Détails du fichier"),
             Self::ZoomFit => pick(language, "Fit", "Ajusté"),
@@ -398,8 +401,8 @@ impl Text {
             ),
             Self::DescLeftRight => pick(
                 language,
-                "Select the previous or next file. In the tag box: move the cursor",
-                "Sélectionner le fichier précédent ou suivant. Dans la zone de tag : déplacer le curseur",
+                "Select the previous or next file. In the tag box: move the cursor. In Settings: change the focused setting",
+                "Sélectionner le fichier précédent ou suivant. Dans la zone de tag : déplacer le curseur. Dans Réglages : modifier le réglage sélectionné",
             ),
             Self::DescShiftUpDown => pick(
                 language,
@@ -519,15 +522,10 @@ impl Text {
                 "Show or hide this list",
                 "Afficher ou masquer cette liste",
             ),
-            Self::DescTheme => pick(
-                language,
-                "Switch between light and dark theme",
-                "Basculer entre le thème clair et le thème sombre",
-            ),
             Self::DescEscape => pick(
                 language,
-                "Close this list or the Process panel, or cancel tag entry",
-                "Fermer cette liste ou le panneau Traitement, ou annuler la saisie du tag",
+                "Close this list, Settings or the Process panel, or cancel tag entry",
+                "Fermer cette liste, les réglages ou le panneau Traitement, ou annuler la saisie du tag",
             ),
             Self::ProcessTitle => pick(language, "Process", "Traitement"),
             Self::PresetDateTag => {
@@ -709,6 +707,12 @@ impl Text {
                 "A run is in progress. Cancel it and wait for it to stop before closing.",
                 "Une exécution est en cours. Annulez-la et attendez son arrêt avant de fermer.",
             ),
+            Self::SettingsTitle => pick(language, "Settings", "Réglages"),
+            Self::ThemeSetting => pick(language, "Theme", "Thème"),
+            Self::ThemeSystem => pick(language, "System", "Système"),
+            Self::ThemeLight => pick(language, "Light", "Clair"),
+            Self::ThemeDark => pick(language, "Dark", "Sombre"),
+            Self::DescSettings => pick(language, "Open the settings", "Ouvrir les réglages"),
         }
     }
 }
@@ -775,7 +779,6 @@ mod tests {
     const ALL: &[Text] = &[
         Text::SortBy,
         Text::ViewPhoto,
-        Text::SwitchTheme,
         Text::ProcessButton,
         Text::FileDetails,
         Text::ZoomFit,
@@ -881,7 +884,6 @@ mod tests {
         Text::DescRunProcess,
         Text::DescUndo,
         Text::DescHelp,
-        Text::DescTheme,
         Text::DescEscape,
         Text::ProcessTitle,
         Text::PresetDateTag,
@@ -961,6 +963,12 @@ mod tests {
         Text::CannotCreate,
         Text::RunStoppedUnexpectedly,
         Text::CloseWhileBusy,
+        Text::SettingsTitle,
+        Text::ThemeSetting,
+        Text::ThemeSystem,
+        Text::ThemeLight,
+        Text::ThemeDark,
+        Text::DescSettings,
     ];
 
     const SAME_WORD_IN_BOTH: &[Text] = &[

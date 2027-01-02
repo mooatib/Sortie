@@ -4,7 +4,6 @@ use sortie_core::{Common, Decision, Label, Rating};
 use super::{Fixture, open_window, settle};
 use crate::SortieWindow;
 use crate::file_list::{ListColumns, ViewMode};
-use crate::theme::Mode;
 
 const FILES: [&str; 4] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
 
@@ -149,13 +148,10 @@ fn filter_row_opens_filters_and_clears(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn process_help_and_theme_have_buttons(cx: &mut TestAppContext) {
+fn process_and_help_have_buttons(cx: &mut TestAppContext) {
     let fx = Fixture::new(&FILES);
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
-    let before = vcx.update(|_, cx| Mode::current(cx));
-    click(vcx, "toggle-theme");
-    assert_ne!(vcx.update(|_, cx| Mode::current(cx)), before);
     click(vcx, "open-help");
     assert!(view.read_with(vcx, |this, _| this.shortcut_help));
     vcx.simulate_keystrokes("escape");
@@ -192,7 +188,7 @@ fn top_bar_groups_filters_views_and_options(cx: &mut TestAppContext) {
         "view-grid",
         "view-list",
         "open-process",
-        "toggle-theme",
+        "open-settings",
         "open-help",
     ];
     let bounds = order.map(|selector| vcx.debug_bounds(selector).expect("control is shown"));

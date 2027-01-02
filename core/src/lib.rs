@@ -39,7 +39,7 @@ pub use plan::{
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
-pub use settings::{Setting, Settings, ThemeChoice, TrackedSettings};
+pub use settings::{Setting, Settings, ThemeChoice, TrackedSettings, neighbour};
 pub use sort::{SortKey, SortOrder, sort_entries, sorted_order};
 pub use tags::{Common, Label, Rating, TagError, TagSet, normalize_tag};
 pub use xmp::{XmpError, XmpMetadata, existing_sidecar_path, render_sidecar, sidecar_path};

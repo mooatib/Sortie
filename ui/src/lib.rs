@@ -8,6 +8,7 @@ mod i18n;
 mod job_counter;
 mod process_panel;
 mod right_panel;
+mod settings_screen;
 mod shortcut_help;
 mod tag_input;
 mod theme;
@@ -21,7 +22,7 @@ use gpui::{App, KeyBinding};
 pub use actions::*;
 pub use i18n::Language;
 pub use trash::install_os_trash;
-pub use workspace::SortieWindow;
+pub use workspace::{SortieWindow, preload_settings};
 
 #[cfg(target_os = "macos")]
 const OPEN_FOLDER_KEY: &str = "cmd-o";
@@ -45,7 +46,10 @@ macro_rules! mod_key {
 mod tests;
 
 const WINDOW_CONTEXT: &str =
-    "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp && !FolderMenu";
+    "SortieWindow && !TagInput && !ProcessPanel && !ShortcutHelp && !FolderMenu && !SettingsScreen";
+
+const SETTINGS_OPENER_CONTEXT: &str =
+    "SortieWindow && !ProcessPanel && !ShortcutHelp && !SettingsScreen";
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(WINDOW_CONTEXT);
@@ -53,7 +57,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             OPEN_FOLDER_KEY,
             OpenFolder,
-            Some("SortieWindow && !ShortcutHelp"),
+            Some("SortieWindow && !ShortcutHelp && !SettingsScreen"),
         ),
         KeyBinding::new("o", ToggleFolderMenu, context),
         KeyBinding::new("down", SelectDown, context),
@@ -89,7 +93,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("z"), UndoEdit, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
-        KeyBinding::new(mod_key!("t"), ToggleTheme, context),
         KeyBinding::new("?", ToggleShortcutHelp, context),
     ]);
     cx.bind_keys([
@@ -108,6 +111,13 @@ pub fn bind_keys(cx: &mut App) {
             Some(process_panel::KEY_CONTEXT),
         ),
         KeyBinding::new(mod_key!("z"), UndoLastRun, Some(process_panel::KEY_CONTEXT)),
+    ]);
+    let settings_context = Some(settings_screen::KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new(mod_key!(","), ShowSettings, Some(SETTINGS_OPENER_CONTEXT)),
+        KeyBinding::new("escape", CloseSettings, settings_context),
+        KeyBinding::new("right", NextSettingChoice, settings_context),
+        KeyBinding::new("left", PreviousSettingChoice, settings_context),
     ]);
     let menu_context = Some(folder_menu::KEY_CONTEXT);
     cx.bind_keys([
