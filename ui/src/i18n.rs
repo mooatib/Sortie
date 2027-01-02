@@ -40,7 +40,6 @@ fn pick(language: Language, en: &'static str, fr: &'static str) -> &'static str 
 pub enum Text {
     SortBy,
     ViewPhoto,
-    SwitchTheme,
     ProcessButton,
     FileDetails,
     ZoomFit,
@@ -146,7 +145,6 @@ pub enum Text {
     DescRunProcess,
     DescUndo,
     DescHelp,
-    DescTheme,
     DescEscape,
     ProcessTitle,
     PresetDateTag,
@@ -240,7 +238,6 @@ impl Text {
         match self {
             Self::SortBy => pick(language, "Sort by", "Trier par"),
             Self::ViewPhoto => pick(language, "Photo", "Photo"),
-            Self::SwitchTheme => pick(language, "Switch theme", "Changer de thème"),
             Self::ProcessButton => pick(language, "Process…", "Traiter…"),
             Self::FileDetails => pick(language, "File details", "Détails du fichier"),
             Self::ZoomFit => pick(language, "Fit", "Ajusté"),
@@ -526,11 +523,6 @@ impl Text {
                 "Show or hide this list",
                 "Afficher ou masquer cette liste",
             ),
-            Self::DescTheme => pick(
-                language,
-                "Switch between light and dark theme",
-                "Basculer entre le thème clair et le thème sombre",
-            ),
             Self::DescEscape => pick(
                 language,
                 "Close this list, Settings or the Process panel, or cancel tag entry",
@@ -793,7 +785,6 @@ mod tests {
     const ALL: &[Text] = &[
         Text::SortBy,
         Text::ViewPhoto,
-        Text::SwitchTheme,
         Text::ProcessButton,
         Text::FileDetails,
         Text::ZoomFit,
@@ -899,7 +890,6 @@ mod tests {
         Text::DescRunProcess,
         Text::DescUndo,
         Text::DescHelp,
-        Text::DescTheme,
         Text::DescEscape,
         Text::ProcessTitle,
         Text::PresetDateTag,

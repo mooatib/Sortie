@@ -26,8 +26,8 @@ use crate::actions::{
     SelectDown, SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple,
     SetLabelRed, SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4,
     SetRating5, ShowProcess, ShowSettings, SortByModified, SortByName, SortBySize, SortByType,
-    ToggleFolderMenu, ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit,
-    ZoomIn, ZoomOut, ZoomToActual,
+    ToggleFolderMenu, ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, UndoEdit, ZoomIn, ZoomOut,
+    ZoomToActual,
 };
 use crate::controls::primary_button;
 use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMode};
@@ -416,10 +416,6 @@ impl SortieWindow {
     pub(crate) fn toggle_details(&mut self, cx: &mut Context<Self>) {
         self.details_open = !self.details_open;
         cx.notify();
-    }
-
-    pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        self.choose_theme(Mode::current(cx).toggled().as_choice(), cx);
     }
 
     pub(crate) fn choose_theme(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
@@ -1115,9 +1111,6 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleFolderMenu, window, cx| {
                 this.toggle_folder_menu(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
-                this.toggle_theme(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenPhoto, _window, cx| {
                 this.set_view_mode(ViewMode::Photo, cx);

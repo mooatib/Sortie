@@ -76,7 +76,6 @@ fn separator(palette: Palette) -> Div {
 fn options(cx: &mut Context<SortieWindow>) -> Div {
     cluster()
         .gap_1()
-        .child(theme_button(cx))
         .child(settings_button(cx))
         .child(help_button(cx))
 }
@@ -258,34 +257,6 @@ fn option_button(palette: Palette, id: &'static str) -> Stateful<Div> {
         .debug_selector(|| id.to_string())
         .size(px(CONTROL_HEIGHT))
         .justify_center()
-}
-
-fn theme_icon(palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .size(px(OPTION_ICON_SIZE))
-        .rounded_full()
-        .border_1()
-        .border_color(palette.text)
-        .child(
-            div()
-                .h_full()
-                .w(relative(0.5))
-                .rounded_l_full()
-                .bg(palette.text),
-        )
-}
-
-fn theme_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
-    let palette = Palette::current(cx);
-    let language = Language::current(cx);
-    option_button(palette, "toggle-theme")
-        .tooltip(hint(Text::SwitchTheme.get(language)))
-        .child(theme_icon(palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-            this.toggle_theme(cx);
-        }))
 }
 
 fn settings_icon(palette: Palette) -> Div {

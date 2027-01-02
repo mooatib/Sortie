@@ -93,7 +93,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("t", FocusTagInput, context),
         KeyBinding::new(mod_key!("z"), UndoEdit, context),
         KeyBinding::new(mod_key!("e"), ShowProcess, context),
-        KeyBinding::new(mod_key!("t"), ToggleTheme, context),
         KeyBinding::new("?", ToggleShortcutHelp, context),
     ]);
     cx.bind_keys([
@@ -119,7 +118,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", CloseSettings, settings_context),
         KeyBinding::new("right", NextSettingChoice, settings_context),
         KeyBinding::new("left", PreviousSettingChoice, settings_context),
-        KeyBinding::new(mod_key!("t"), ToggleTheme, settings_context),
     ]);
     let menu_context = Some(folder_menu::KEY_CONTEXT);
     cx.bind_keys([

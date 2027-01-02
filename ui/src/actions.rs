@@ -52,7 +52,6 @@ actions!(
         CloseSettings,
         NextSettingChoice,
         PreviousSettingChoice,
-        ToggleTheme,
         RunProcess,
         UndoLastRun,
         UndoEdit,

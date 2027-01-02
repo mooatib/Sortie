@@ -8,7 +8,7 @@ A Settings screen, opened from the top bar or by `Ctrl-,` / `Cmd-,` and closed w
 
 - Stacked on `feat/sortie-58-settings` (PR #79), which adds the saved settings. Merge that PR first.
 - Device is the default. With Device, the theme follows system changes while the app runs. With Light or Dark, system changes have no effect.
-- `Ctrl-T` / `Cmd-T` stays, as proposed in the ticket and already built in SORTIE-58: it switches to the opposite of the theme on screen and saves that as Light or Dark. It also works on the Settings screen.
+- `Ctrl-T` / `Cmd-T` and the theme button in the top bar are removed. Both silently replaced Device with Light or Dark, and the Settings screen covers the choice. This changes the ticket's proposal to keep the shortcut.
 - The saved theme is read in the background before the window opens, so the other theme never flashes. The wait is capped: if the database is slow or unreadable, the window opens with the system theme and the normal load applies the saved theme later.
 - On the Settings screen, Left / Right change the focused setting. The theme setting has focus when the screen opens.
 
@@ -18,7 +18,7 @@ A Settings screen, opened from the top bar or by `Ctrl-,` / `Cmd-,` and closed w
 - `ui/src/settings_screen.rs` (new), `ui/src/workspace.rs`, `ui/src/theme.rs`, `ui/src/top_bar.rs`, `ui/src/controls.rs`, `ui/src/actions.rs`, `ui/src/lib.rs`, `ui/src/i18n.rs`, `ui/src/shortcut_help.rs`
 - `ui/src/tests/` (new `settings_screen.rs`, `settings.rs`, `mod.rs`)
 - `app/src/main.rs`
-- `README.md`
+- `README.md`, `CLAUDE.md` (example in the button rule)
 
 ## Must not touch
 

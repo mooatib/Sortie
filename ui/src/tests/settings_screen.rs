@@ -109,19 +109,6 @@ fn the_button_is_there_without_a_folder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_theme_shortcut_works_on_the_screen(cx: &mut TestAppContext) {
-    let fx = Fixture::new(&["a.jpg"]);
-    let (view, vcx) = open_window(cx, &fx);
-    settle(vcx);
-    press(vcx, "secondary-, secondary-t");
-    assert!(is_open(vcx));
-    assert_eq!(mode(vcx), Mode::Dark);
-    assert_eq!(choice(&view, vcx), ThemeChoice::Dark);
-    press(vcx, "secondary-t");
-    assert_eq!(saved(&fx), ThemeChoice::Light);
-}
-
-#[gpui::test]
 fn other_shortcuts_wait_until_the_screen_closes(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg", "b.jpg", "c.jpg"]);
     let (view, vcx) = open_window(cx, &fx);

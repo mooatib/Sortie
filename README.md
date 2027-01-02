@@ -21,7 +21,7 @@ organize everything in a single previewed, undoable batch.
 - Filters by decision, rating, label and tag.
 - Info panel with file metadata (EXIF and basic file information).
 - Process (`Ctrl-E`, `Cmd-E` on macOS): preview the plan, then Copy, Move or Organize in place into folders. Rejected files go to a `_rejected` folder. Tags, ratings and labels are written as XMP sidecars. Every run is journaled and can be undone.
-- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale), light and dark themes (`Ctrl-T`, `Cmd-T` on macOS).
+- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale).
 - Settings screen (`Ctrl-,`, `Cmd-,` on macOS): set the theme to Device (follows the system), Light or Dark. The choice is remembered.
 - Decisions, ratings, labels and tags are stored in a local SQLite database and survive restarts.
 
@@ -47,7 +47,6 @@ Press `?` in the app for the full list. The main ones:
 | `F` / `Z` | Fit to panel / zoom to 100% |
 | `Ctrl-E` / `Cmd-E` | Open Process |
 | `Ctrl-,` / `Cmd-,` | Open Settings |
-| `Ctrl-T` / `Cmd-T` | Toggle light / dark theme |
 | `?` | Shortcut help |
 
 ## Safety principles
