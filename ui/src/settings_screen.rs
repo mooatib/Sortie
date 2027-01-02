@@ -79,35 +79,24 @@ fn theme_setting(view: &SortieWindow, window: &Window, cx: &mut Context<SortieWi
             step_theme(this, false, cx);
         }))
         .flex()
-        .flex_col()
+        .flex_row()
+        .flex_wrap()
         .flex_none()
-        .gap_1()
+        .items_center()
+        .gap_2()
         .p_3()
         .child(
             div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(LABEL_WIDTH))
-                        .flex_none()
-                        .child(Text::ThemeSetting.get(language)),
-                )
-                .child(
-                    segments(palette)
-                        .when(focus.is_focused(window), |group| {
-                            group.border_color(palette.accent)
-                        })
-                        .children(choices),
-                ),
+                .w(px(LABEL_WIDTH))
+                .flex_none()
+                .child(Text::ThemeSetting.get(language)),
         )
         .child(
-            div()
-                .text_color(palette.text_muted)
-                .child(Text::ThemeSettingHint.get(language)),
+            segments(palette)
+                .when(focus.is_focused(window), |group| {
+                    group.border_color(palette.accent)
+                })
+                .children(choices),
         )
 }
 
