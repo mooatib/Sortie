@@ -128,6 +128,20 @@ pub fn key_hint(palette: Palette, key: &'static str) -> Div {
     div().text_xs().text_color(palette.text_muted).child(key)
 }
 
+pub fn screen_header(palette: Palette, title: &'static str, close: Stateful<Div>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .p_3()
+        .border_b_1()
+        .border_color(palette.divider)
+        .child(div().text_lg().child(title))
+        .child(close)
+}
+
 struct Hint {
     text: SharedString,
 }

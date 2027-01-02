@@ -25,9 +25,9 @@ use crate::actions::{
     FocusTagInput, MarkKeep, MarkReject, MarkUndecided, OpenFolder, OpenPhoto, SelectAll,
     SelectDown, SelectNext, SelectPrevious, SelectUp, SetLabelBlue, SetLabelGreen, SetLabelPurple,
     SetLabelRed, SetLabelYellow, SetRating0, SetRating1, SetRating2, SetRating3, SetRating4,
-    SetRating5, ShowProcess, SortByModified, SortByName, SortBySize, SortByType, ToggleFolderMenu,
-    ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit, ZoomIn, ZoomOut,
-    ZoomToActual,
+    SetRating5, ShowProcess, ShowSettings, SortByModified, SortByName, SortBySize, SortByType,
+    ToggleFolderMenu, ToggleGrid, ToggleShortcutHelp, ToggleSubfolders, ToggleTheme, UndoEdit,
+    ZoomIn, ZoomOut, ZoomToActual,
 };
 use crate::controls::primary_button;
 use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMode};
@@ -38,7 +38,7 @@ use crate::shortcut_help;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::theme::{Mode, Palette};
 use crate::viewer::ViewerView;
-use crate::{decision_bar, filter_row, right_panel, top_bar};
+use crate::{decision_bar, filter_row, right_panel, settings_screen, top_bar};
 
 const FLUSH_DELAY: Duration = Duration::from_millis(500);
 
@@ -74,6 +74,8 @@ pub struct SortieWindow {
     filters_open: bool,
     details_open: bool,
     shortcut_help_focus: FocusHandle,
+    settings_open: bool,
+    theme_setting_focus: FocusHandle,
     focus: FocusHandle,
     _appearance_hook: Subscription,
     _quit_hook: Subscription,
@@ -186,6 +188,8 @@ impl SortieWindow {
             filters_open: false,
             details_open: false,
             shortcut_help_focus: cx.focus_handle(),
+            settings_open: false,
+            theme_setting_focus: cx.focus_handle(),
             focus,
             _appearance_hook: appearance_hook,
             _quit_hook: quit_hook,
@@ -200,7 +204,7 @@ impl SortieWindow {
         let (Some(root), None) = (self.folder.clone(), &self.process) else {
             return;
         };
-        self.shortcut_help = false;
+        self.clear_overlays();
         let rows = self.list.read(cx).session().rows();
         let items = keep_items(rows, |row| {
             row.entry.modified.and_then(CivilDate::from_system_time)
@@ -236,6 +240,7 @@ impl SortieWindow {
         if self.shortcut_help {
             self.close_shortcut_help(window, cx);
         } else {
+            self.clear_overlays();
             self.shortcut_help = true;
             window.focus(&self.shortcut_help_focus, cx);
             cx.notify();
@@ -247,6 +252,31 @@ impl SortieWindow {
             return;
         }
         self.shortcut_help = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn clear_overlays(&mut self) {
+        self.shortcut_help = false;
+        self.settings_open = false;
+        self.folder_menu = None;
+    }
+
+    pub(crate) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.process.is_some() {
+            return;
+        }
+        self.clear_overlays();
+        self.settings_open = true;
+        window.focus(&self.theme_setting_focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open {
+            return;
+        }
+        self.settings_open = false;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -829,6 +859,14 @@ impl SortieWindow {
         self.storage_notice.as_deref()
     }
 
+    pub(crate) fn theme_choice(&self) -> ThemeChoice {
+        self.settings.current().theme
+    }
+
+    pub(crate) fn theme_setting_focus(&self) -> &FocusHandle {
+        &self.theme_setting_focus
+    }
+
     pub(crate) fn list(&self) -> &Entity<FileListView> {
         &self.list
     }
@@ -1045,7 +1083,7 @@ fn photo_note(palette: Palette) -> Div {
 }
 
 impl Render for SortieWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let palette = Palette::current(cx);
         div()
@@ -1062,6 +1100,9 @@ impl Render for SortieWindow {
             }))
             .on_action(cx.listener(|this, _: &ShowProcess, window, cx| {
                 this.show_process(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                this.show_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleShortcutHelp, window, cx| {
                 this.toggle_shortcut_help(window, cx);
@@ -1189,6 +1230,9 @@ impl Render for SortieWindow {
                 root.child(self.folder_menu_backdrop(cx))
             })
             .children(self.process.clone())
+            .when(self.settings_open, |root| {
+                root.child(settings_screen::render(self, window, cx))
+            })
             .when(self.shortcut_help, |root| {
                 root.child(shortcut_help::overlay(
                     &self.shortcut_help_focus,

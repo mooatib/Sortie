@@ -63,6 +63,7 @@ const SECTIONS: &[(Text, &[(&str, Text)])] = &[
         Text::SectionGeneral,
         &[
             ("?", Text::DescHelp),
+            ("Ctrl/Cmd + ,", Text::DescSettings),
             ("Ctrl/Cmd + T", Text::DescTheme),
             ("Escape", Text::DescEscape),
         ],

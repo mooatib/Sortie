@@ -26,6 +26,7 @@ mod redesign;
 mod right_panel;
 mod selection;
 mod settings;
+mod settings_screen;
 mod sorting;
 mod startup;
 

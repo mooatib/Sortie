@@ -14,7 +14,11 @@ const PROGRESS_BAR_HEIGHT: f32 = 4.0;
 
 const FOLDER_MAX_WIDTH: f32 = 240.0;
 
-const THEME_ICON_SIZE: f32 = 14.0;
+const OPTION_ICON_SIZE: f32 = 14.0;
+
+const SLIDER_KNOB_SIZE: f32 = 4.0;
+
+const SLIDER_KNOB_POSITIONS: [f32; 3] = [0.6, 0.15, 0.45];
 
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
     let palette = Palette::current(cx);
@@ -71,6 +75,7 @@ fn options(cx: &mut Context<SortieWindow>) -> Div {
     cluster()
         .gap_1()
         .child(theme_button(cx))
+        .child(settings_button(cx))
         .child(help_button(cx))
 }
 
@@ -257,7 +262,7 @@ fn theme_icon(palette: Palette) -> Div {
     div()
         .flex()
         .flex_row()
-        .size(px(THEME_ICON_SIZE))
+        .size(px(OPTION_ICON_SIZE))
         .rounded_full()
         .border_1()
         .border_color(palette.text)
@@ -278,6 +283,41 @@ fn theme_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
         .child(theme_icon(palette))
         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.toggle_theme(cx);
+        }))
+}
+
+fn settings_icon(palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .size(px(OPTION_ICON_SIZE))
+        .children(SLIDER_KNOB_POSITIONS.map(|position| {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .w_full()
+                .h(px(SLIDER_KNOB_SIZE))
+                .child(div().w_full().h(px(1.)).bg(palette.text))
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(position))
+                        .size(px(SLIDER_KNOB_SIZE))
+                        .rounded_full()
+                        .bg(palette.text),
+                )
+        }))
+}
+
+fn settings_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
+    let palette = Palette::current(cx);
+    option_button(palette, "open-settings")
+        .tooltip(hint(Text::SettingsTitle.get(Language::current(cx))))
+        .child(settings_icon(palette))
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.show_settings(window, cx);
         }))
 }
 

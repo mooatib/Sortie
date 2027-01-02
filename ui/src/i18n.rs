@@ -226,6 +226,13 @@ pub enum Text {
     CannotCreate,
     RunStoppedUnexpectedly,
     CloseWhileBusy,
+    SettingsTitle,
+    ThemeSetting,
+    ThemeSettingHint,
+    ThemeDevice,
+    ThemeLight,
+    ThemeDark,
+    DescSettings,
 }
 
 impl Text {
@@ -398,8 +405,8 @@ impl Text {
             ),
             Self::DescLeftRight => pick(
                 language,
-                "Select the previous or next file. In the tag box: move the cursor",
-                "Sélectionner le fichier précédent ou suivant. Dans la zone de tag : déplacer le curseur",
+                "Select the previous or next file. In the tag box: move the cursor. In Settings: change the focused setting",
+                "Sélectionner le fichier précédent ou suivant. Dans la zone de tag : déplacer le curseur. Dans Réglages : modifier le réglage sélectionné",
             ),
             Self::DescShiftUpDown => pick(
                 language,
@@ -526,8 +533,8 @@ impl Text {
             ),
             Self::DescEscape => pick(
                 language,
-                "Close this list or the Process panel, or cancel tag entry",
-                "Fermer cette liste ou le panneau Traitement, ou annuler la saisie du tag",
+                "Close this list, Settings or the Process panel, or cancel tag entry",
+                "Fermer cette liste, les réglages ou le panneau Traitement, ou annuler la saisie du tag",
             ),
             Self::ProcessTitle => pick(language, "Process", "Traitement"),
             Self::PresetDateTag => {
@@ -709,6 +716,17 @@ impl Text {
                 "A run is in progress. Cancel it and wait for it to stop before closing.",
                 "Une exécution est en cours. Annulez-la et attendez son arrêt avant de fermer.",
             ),
+            Self::SettingsTitle => pick(language, "Settings", "Réglages"),
+            Self::ThemeSetting => pick(language, "Theme", "Thème"),
+            Self::ThemeSettingHint => pick(
+                language,
+                "Device follows the light or dark mode of your system.",
+                "Appareil suit le mode clair ou sombre de votre système.",
+            ),
+            Self::ThemeDevice => pick(language, "Device", "Appareil"),
+            Self::ThemeLight => pick(language, "Light", "Clair"),
+            Self::ThemeDark => pick(language, "Dark", "Sombre"),
+            Self::DescSettings => pick(language, "Open the settings", "Ouvrir les réglages"),
         }
     }
 }
@@ -961,6 +979,13 @@ mod tests {
         Text::CannotCreate,
         Text::RunStoppedUnexpectedly,
         Text::CloseWhileBusy,
+        Text::SettingsTitle,
+        Text::ThemeSetting,
+        Text::ThemeSettingHint,
+        Text::ThemeDevice,
+        Text::ThemeLight,
+        Text::ThemeDark,
+        Text::DescSettings,
     ];
 
     const SAME_WORD_IN_BOTH: &[Text] = &[
