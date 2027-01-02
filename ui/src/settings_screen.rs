@@ -1,5 +1,5 @@
 use gpui::{ClickEvent, Context, Div, Stateful, Window, div, prelude::*, px};
-use sortie_core::ThemeChoice;
+use sortie_core::{ThemeChoice, neighbour};
 
 use crate::actions::{CloseSettings, NextSettingChoice, PreviousSettingChoice};
 use crate::controls::{button, key_hint, screen_header, segment, segments};
@@ -123,29 +123,5 @@ fn theme_option(choice: ThemeChoice) -> (&'static str, Text) {
 fn step_theme(view: &mut SortieWindow, forward: bool, cx: &mut Context<SortieWindow>) {
     if let Some(choice) = neighbour(&ThemeChoice::ALL, view.theme_choice(), forward) {
         view.choose_theme(choice, cx);
-    }
-}
-
-fn neighbour<T: Copy + PartialEq>(choices: &[T], current: T, forward: bool) -> Option<T> {
-    let position = choices.iter().position(|choice| *choice == current)?;
-    let next = if forward {
-        position.checked_add(1)?
-    } else {
-        position.checked_sub(1)?
-    };
-    choices.get(next).copied()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stepping_stops_at_both_ends() {
-        let choices = ['a', 'b', 'c'];
-        assert_eq!(neighbour(&choices, 'a', true), Some('b'));
-        assert_eq!(neighbour(&choices, 'b', false), Some('a'));
-        assert_eq!(neighbour(&choices, 'a', false), None);
-        assert_eq!(neighbour(&choices, 'c', true), None);
     }
 }

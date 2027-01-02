@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::fs;
 use std::future::pending;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, WindowAppearance};
@@ -361,4 +363,24 @@ fn the_window_reports_its_appearance_to_the_view(cx: &mut TestAppContext) {
     });
     settle(vcx);
     assert_eq!(mode(vcx), Mode::Light);
+}
+
+#[gpui::test]
+fn a_loaded_choice_redraws_even_when_the_colours_stay_the_same(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&[]);
+    store_theme(&fx, ThemeChoice::Light);
+    let db = fx.db.clone();
+    let redrawn = Rc::new(Cell::new(false));
+    let seen = redrawn.clone();
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        cx.observe_self(move |_, _| seen.set(true)).detach();
+        SortieWindow::new(window, cx, Some(db), None)
+    });
+    settle(vcx);
+    assert_eq!(mode(vcx), Mode::Light);
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.theme_choice()),
+        ThemeChoice::Light
+    );
+    assert!(redrawn.get());
 }

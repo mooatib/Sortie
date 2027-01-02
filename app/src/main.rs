@@ -28,6 +28,10 @@ fn main() {
     });
 }
 
+fn absolute_folder(folder: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&folder).unwrap_or(folder)
+}
+
 async fn open_main_window(
     db_path: Option<PathBuf>,
     thumbnail_dir: Option<PathBuf>,
@@ -36,6 +40,13 @@ async fn open_main_window(
 ) {
     let saved = match db_path.clone() {
         Some(path) => preload_settings(path, cx.background_executor()).await,
+        None => None,
+    };
+    let folder = match folder {
+        Some(folder) => Some(
+            cx.background_spawn(async move { absolute_folder(PathBuf::from(folder)) })
+                .await,
+        ),
         None => None,
     };
     cx.update(|cx| {
@@ -58,8 +69,6 @@ async fn open_main_window(
         match opened {
             Ok(window) => {
                 if let Some(folder) = folder {
-                    let folder = PathBuf::from(folder);
-                    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
                     let _ = window.update(cx, |view, _window, cx| view.open_path(folder, cx));
                 }
                 cx.activate(true);

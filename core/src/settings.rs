@@ -94,9 +94,28 @@ impl TrackedSettings {
     }
 }
 
+pub fn neighbour<T: Copy + PartialEq>(choices: &[T], current: T, forward: bool) -> Option<T> {
+    let position = choices.iter().position(|choice| *choice == current)?;
+    let next = if forward {
+        position.checked_add(1)?
+    } else {
+        position.checked_sub(1)?
+    };
+    choices.get(next).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stepping_stops_at_both_ends() {
+        let choices = ['a', 'b', 'c'];
+        assert_eq!(neighbour(&choices, 'a', true), Some('b'));
+        assert_eq!(neighbour(&choices, 'b', false), Some('a'));
+        assert_eq!(neighbour(&choices, 'a', false), None);
+        assert_eq!(neighbour(&choices, 'c', true), None);
+    }
 
     fn theme(choice: ThemeChoice) -> Setting {
         Setting::Theme(choice)

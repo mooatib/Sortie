@@ -575,10 +575,10 @@ impl SortieWindow {
                     Text::SettingsNotLoaded.get(Language::current(cx)),
                     &[("error", message.as_str())],
                 ));
-                cx.notify();
             }
         }
         self.apply_theme(cx);
+        cx.notify();
         self.save_settings(cx);
         if let Some(folder) = self.folder.clone() {
             self.scan(folder, cx);

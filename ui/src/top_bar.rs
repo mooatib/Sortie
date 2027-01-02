@@ -18,6 +18,8 @@ const OPTION_ICON_SIZE: f32 = 14.0;
 
 const SLIDER_KNOB_SIZE: f32 = 4.0;
 
+const SLIDER_TRACK_HEIGHT: f32 = 1.0;
+
 const SLIDER_KNOB_POSITIONS: [f32; 3] = [0.6, 0.15, 0.45];
 
 pub fn render(view: &SortieWindow, cx: &mut Context<SortieWindow>) -> Div {
@@ -299,7 +301,7 @@ fn settings_icon(palette: Palette) -> Div {
                 .items_center()
                 .w_full()
                 .h(px(SLIDER_KNOB_SIZE))
-                .child(div().w_full().h(px(1.)).bg(palette.text))
+                .child(div().w_full().h(px(SLIDER_TRACK_HEIGHT)).bg(palette.text))
                 .child(
                     div()
                         .absolute()

@@ -721,7 +721,7 @@ impl Text {
             Self::ThemeSettingHint => pick(
                 language,
                 "Device follows the light or dark mode of your system.",
-                "Appareil suit le mode clair ou sombre de votre système.",
+                "« Appareil » suit le mode clair ou sombre de votre système.",
             ),
             Self::ThemeDevice => pick(language, "Device", "Appareil"),
             Self::ThemeLight => pick(language, "Light", "Clair"),
