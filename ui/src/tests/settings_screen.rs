@@ -1,4 +1,6 @@
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowAppearance};
+use gpui::{
+    Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, WindowAppearance,
+};
 use sortie_core::ThemeChoice;
 use sortie_core::db;
 use sortie_core::db::settings::load_settings;
@@ -8,7 +10,7 @@ use crate::SortieWindow;
 use crate::i18n::Language;
 use crate::theme::Mode;
 
-fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     let bounds = vcx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is laid out"));
@@ -16,12 +18,21 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     settle(vcx);
 }
 
-fn press(vcx: &mut VisualTestContext, keys: &str) {
-    vcx.simulate_keystrokes(keys);
+pub(super) fn press(vcx: &mut VisualTestContext, keys: &str) {
+    for key in keys.split(' ') {
+        vcx.simulate_keystrokes(key);
+        release(vcx, key);
+    }
     settle(vcx);
 }
 
-fn is_open(vcx: &mut VisualTestContext) -> bool {
+pub(super) fn release(vcx: &mut VisualTestContext, key: &str) {
+    let os = vcx.update(|_, cx| cx.platform_info().os);
+    let keystroke = Keystroke::parse_with_os(key, os).expect("key");
+    vcx.simulate_event(KeyUpEvent { keystroke });
+}
+
+pub(super) fn is_open(vcx: &mut VisualTestContext) -> bool {
     vcx.debug_bounds("settings-screen").is_some()
 }
 

@@ -4,28 +4,32 @@ use super::DbError;
 use crate::settings::{Setting, Settings};
 
 pub fn load_settings(conn: &Connection) -> Result<Settings, DbError> {
-    let mut settings = Settings::default();
+    let mut saved = Vec::new();
     let mut statement = conn.prepare("SELECT key, value FROM settings")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let (Ok(key), Ok(value)) = (row.get_ref(0)?.as_str(), row.get_ref(1)?.as_str()) else {
             continue;
         };
-        if let Some(setting) = Setting::from_stored(key, value) {
-            settings.apply(&setting);
-        }
+        saved.extend(Setting::from_stored(key, value));
     }
-    Ok(settings)
+    Ok(Settings::from_saved(saved))
 }
 
 pub fn save_settings(conn: &mut Connection, changed: &[Setting]) -> Result<(), DbError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for setting in changed {
-        tx.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![setting.key(), setting.value()],
-        )?;
+        match setting.value() {
+            Some(value) => tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![setting.key(), value],
+            )?,
+            None => tx.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                params![setting.key()],
+            )?,
+        };
     }
     tx.commit()?;
     Ok(())
@@ -36,9 +40,13 @@ mod tests {
     use super::*;
     use crate::db::{open, open_in_memory};
     use crate::settings::ThemeChoice;
+    use crate::shortcuts::{Key, Shortcut, ShortcutChange, Shortcuts};
 
     fn with_theme(theme: ThemeChoice) -> Settings {
-        Settings { theme }
+        Settings {
+            theme,
+            ..Settings::default()
+        }
     }
 
     fn stored(conn: &Connection, key: &str) -> Option<String> {
@@ -117,5 +125,55 @@ mod tests {
             with_theme(ThemeChoice::Dark)
         );
         assert_eq!(stored(&first, "other").as_deref(), Some("kept"));
+    }
+
+    fn shortcut(shortcut: Shortcut, text: &str) -> Setting {
+        Setting::Shortcut(ShortcutChange {
+            shortcut,
+            key: Key::parse(text),
+        })
+    }
+
+    #[test]
+    fn a_changed_shortcut_is_one_row_and_its_reset_deletes_it() {
+        let mut conn = open_in_memory().expect("db");
+        save_settings(
+            &mut conn,
+            &[
+                Setting::Theme(ThemeChoice::Dark),
+                shortcut(Shortcut::MarkKeep, "secondary-k"),
+            ],
+        )
+        .expect("save");
+        assert_eq!(
+            stored(&conn, "shortcut.keep").as_deref(),
+            Some("secondary-k")
+        );
+        let loaded = load_settings(&conn).expect("load").shortcuts;
+        assert_eq!(
+            loaded.key(Shortcut::MarkKeep),
+            Key::parse("secondary-k").as_ref()
+        );
+
+        save_settings(&mut conn, &[shortcut(Shortcut::MarkKeep, "p")]).expect("reset");
+        assert_eq!(stored(&conn, "shortcut.keep"), None);
+        assert_eq!(stored(&conn, "theme").as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn invalid_shortcuts_keep_their_default_and_other_settings_load() {
+        let conn = open_in_memory().expect("db");
+        conn.execute_batch(
+            "INSERT INTO settings (key, value) VALUES
+                 ('shortcut.keep', 'banana'),
+                 ('shortcut.reject', x'ff'),
+                 ('shortcut.open-folder', 'secondary-v'),
+                 ('shortcut.from-the-future', 'k'),
+                 ('theme', 'dark');",
+        )
+        .expect("rows");
+        let settings = load_settings(&conn).expect("load");
+        assert_eq!(settings.theme, ThemeChoice::Dark);
+        assert_eq!(settings.shortcuts, Shortcuts::default());
     }
 }

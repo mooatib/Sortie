@@ -20,6 +20,7 @@ use crate::controls::{
     UNAVAILABLE_OPACITY, button, check_column, checkbox, menu_row, primary_button,
 };
 use crate::i18n::{Language, Text, fill, plural};
+use crate::shortcuts::close_label;
 use crate::theme::Palette;
 use crate::trash::TrashHandle;
 
@@ -1430,7 +1431,7 @@ impl Render for ProcessPanel {
                     .child(
                         button(palette, "process-close", false)
                             .debug_selector(|| "process-close".into())
-                            .child(Text::CloseEsc.get(language))
+                            .child(close_label(language))
                             .on_click(
                                 cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
                             ),

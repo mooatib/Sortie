@@ -21,8 +21,9 @@ organize everything in a single previewed, undoable batch.
 - Filters by decision, rating, label and tag.
 - Info panel with file metadata (EXIF and basic file information).
 - Process (`Ctrl-E`, `Cmd-E` on macOS): preview the plan, then Copy, Move or Organize in place into folders. Rejected files go to a `_rejected` folder. Tags, ratings and labels are written as XMP sidecars. Every run is journaled and can be undone.
-- Keyboard shortcut help overlay (`?`), English and French UI (chosen from the system locale).
+- Keyboard shortcut help overlay (`?`, or View all shortcuts in Settings), English and French UI (chosen from the system locale).
 - Settings screen (`Ctrl-,`, `Cmd-,` on macOS): set the theme to System (follows your desktop), Light or Dark. The choice is remembered.
+- Every keyboard shortcut can be changed in Settings. If the new key is already in use, Sortie says by what and asks before replacing it.
 - Decisions, ratings, labels and tags are stored in a local SQLite database and survive restarts.
 
 Planned next: drag-and-drop of a source folder, then packaging and release builds for
@@ -31,7 +32,9 @@ Windows, macOS and Linux. See the [implementation plan](docs/implementation-plan
 
 ## Keyboard shortcuts
 
-Press `?` in the app for the full list. The main ones:
+Press `?` in the app for the full list with your current keys. To change a shortcut, open Settings from the
+top bar, pick a row with `↑` `↓`, press `Enter`, then press the new key. `Backspace` resets the row. `Esc`, the
+text editing keys of the tag box and the arrows in menus are fixed. The main defaults:
 
 | Key | Action |
 | --- | --- |

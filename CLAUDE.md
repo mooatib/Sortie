@@ -60,6 +60,7 @@ This app moves and renames users' files. A bug here loses data.
 - Keep view state in GPUI entities, and keep domain state in `sortie-core` types that the entities hold. Notify/re-render only when state actually changes.
 - Long-running or blocking work goes through GPUI's async/background executors, never inline in a render or event handler.
 - Drive the UI through actions and keybindings rather than ad hoc handlers where possible.
+- Every key lives in the tables of `core/src/shortcuts.rs` (`Shortcut` can be changed by the user, `FixedKey` cannot). A new shortcut needs a table line, its GPUI action and name in `ui/src/shortcuts.rs`, and a row in `ui/src/shortcut_help.rs`. Never call `KeyBinding::new` or write a key name in a view: use `key_text` and `key_label`.
 - No UI component library: components are built on plain GPUI. Before hand-building one, look at how zed's own crates (e.g. `../vendor/zed/crates/ui`) build a similar component and follow that pattern. Do not depend on zed's `ui` crate without discussing it.
 
 ## UI style
@@ -72,7 +73,7 @@ The design system is the code: `ui/src/theme.rs` (colours) and `ui/src/controls.
   - State: `selection` for selected or active, `cursor` for the current row in the list, `accent` for focus.
   - Meaning: `warning` when something needs attention, `error` for a failure, `decision_*`, `rating` and `label_*` only for those marks.
   - Never show a state by colour alone. Pair it with text, a symbol or a tooltip.
-- **Controls:** use `button`, `primary_button`, `quiet_button` (secondary options such as settings and help), `segments` with `segment` (one choice out of a few), `popup`, `menu_row`, `key_hint` and `hint`. When the same styling is needed a second time, move it to `controls.rs`.
+- **Controls:** use `button`, `primary_button`, `quiet_button` (secondary options such as settings), `segments` with `segment` (one choice out of a few), `popup`, `menu_row`, `key_hint` and `hint`. When the same styling is needed a second time, move it to `controls.rs`.
   - At most one `primary_button` per screen, for its main next step, and only while that step is available. Otherwise use `button`.
   - Pass the active or highlighted state to the control. Do not override its background.
   - Unavailable buttons stay visible at 0.4 opacity, and their handler does nothing.

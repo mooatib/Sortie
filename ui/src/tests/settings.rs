@@ -240,6 +240,7 @@ fn the_stored_choice_replaces_an_outdated_preloaded_one(cx: &mut TestAppContext)
         view.use_preloaded_settings(
             Settings {
                 theme: ThemeChoice::Dark,
+                ..Settings::default()
             },
             cx,
         );
@@ -260,6 +261,7 @@ fn a_change_made_during_startup_wins_over_the_preloaded_choice(cx: &mut TestAppC
         view.use_preloaded_settings(
             Settings {
                 theme: ThemeChoice::Dark,
+                ..Settings::default()
             },
             cx,
         );

@@ -124,8 +124,12 @@ pub fn checkbox(
         .child(div().flex_1().min_w_0().child(label))
 }
 
-pub fn key_hint(palette: Palette, key: &'static str) -> Div {
-    div().text_xs().text_color(palette.text_muted).child(key)
+pub fn key_hint(palette: Palette, key: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_xs()
+        .text_color(palette.text_muted)
+        .child(key.into())
 }
 
 pub fn screen_header(palette: Palette, title: &'static str, close: Stateful<Div>) -> Div {
@@ -153,11 +157,7 @@ impl Render for Hint {
     }
 }
 
-pub fn hint(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_window, cx| {
-        cx.new(|_| Hint {
-            text: SharedString::from(text),
-        })
-        .into()
-    }
+pub fn hint(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |_window, cx| cx.new(|_| Hint { text: text.clone() }).into()
 }

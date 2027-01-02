@@ -1,9 +1,10 @@
 use gpui::{ClickEvent, Context, Div, Stateful, div, prelude::*, px};
-use sortie_core::{Common, Decision, Label, Rating, SelectionSummary};
+use sortie_core::{Common, Decision, Label, Rating, SelectionSummary, Shortcut};
 
 use crate::controls::{button, hint, key_hint};
 use crate::file_list::label_dot;
 use crate::i18n::{Language, Text, label_name};
+use crate::shortcuts::key_text;
 use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
@@ -48,21 +49,21 @@ fn decisions(current: Common<Decision>, cx: &mut Context<SortieWindow>) -> Div {
         (
             "mark-reject",
             Text::DecisionReject,
-            "X",
+            Shortcut::MarkReject,
             Decision::Reject,
             palette.decision_reject,
         ),
         (
             "mark-undecided",
             Text::DecisionUndecided,
-            "U",
+            Shortcut::MarkUndecided,
             Decision::Undecided,
             palette.text,
         ),
         (
             "mark-keep",
             Text::DecisionKeep,
-            "P",
+            Shortcut::MarkKeep,
             Decision::Keep,
             palette.decision_keep,
         ),
@@ -72,12 +73,12 @@ fn decisions(current: Common<Decision>, cx: &mut Context<SortieWindow>) -> Div {
         .flex_row()
         .items_center()
         .gap_2()
-        .children(choices.map(|(id, text, key, decision, color)| {
+        .children(choices.map(|(id, text, shortcut, decision, color)| {
             button(palette, id, current == Common::Same(decision))
                 .debug_selector(|| id.to_string())
                 .text_color(color)
                 .child(text.get(language))
-                .child(key_hint(palette, key))
+                .children(key_text(shortcut, cx).map(|key| key_hint(palette, key)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.mark(decision, cx);
                 }))

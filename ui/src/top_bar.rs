@@ -1,10 +1,11 @@
 use gpui::{ClickEvent, Context, Div, Stateful, deferred, div, prelude::*, px, relative};
-use sortie_core::{Counters, Decision, Filter};
+use sortie_core::{Counters, Decision, Filter, Shortcut};
 
 use crate::controls::{button, hint, key_hint, primary_button, quiet_button, segment, segments};
 use crate::file_list::ViewMode;
 use crate::folder_menu::folder_name;
 use crate::i18n::{Language, Text, fill, plural};
+use crate::shortcuts::{key_text, text_with_key};
 use crate::theme::Palette;
 use crate::workspace::SortieWindow;
 
@@ -74,10 +75,7 @@ fn separator(palette: Palette) -> Div {
 }
 
 fn options(cx: &mut Context<SortieWindow>) -> Div {
-    cluster()
-        .gap_1()
-        .child(settings_button(cx))
-        .child(help_button(cx))
+    cluster().gap_1().child(settings_button(cx))
 }
 
 fn process_button(decided: bool, cx: &mut Context<SortieWindow>) -> Stateful<Div> {
@@ -232,6 +230,7 @@ fn filter_button(open: bool, filter: &Filter, cx: &mut Context<SortieWindow>) ->
 fn view_switch(mode: ViewMode, cx: &mut Context<SortieWindow>) -> Div {
     let palette = Palette::current(cx);
     let language = Language::current(cx);
+    let grid_key = key_text(Shortcut::ToggleGrid, cx);
     let choices = [
         ("view-photo", Text::ViewPhoto, ViewMode::Photo),
         ("view-grid", Text::ViewGrid, ViewMode::Grid),
@@ -244,7 +243,7 @@ fn view_switch(mode: ViewMode, cx: &mut Context<SortieWindow>) -> Div {
                 .debug_selector(|| id.to_string())
                 .child(text.get(language))
                 .when(choice == ViewMode::Grid, |b| {
-                    b.child(key_hint(palette, "G"))
+                    b.children(grid_key.clone().map(|key| key_hint(palette, key)))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.set_view_mode(choice, cx);
@@ -287,19 +286,14 @@ fn settings_icon(palette: Palette) -> Div {
 fn settings_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
     let palette = Palette::current(cx);
     option_button(palette, "open-settings")
-        .tooltip(hint(Text::SettingsTitle.get(Language::current(cx))))
+        .tooltip(hint(text_with_key(
+            Text::SettingsTitle,
+            Shortcut::ShowSettings,
+            cx,
+        )))
         .child(settings_icon(palette))
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.show_settings(window, cx);
-        }))
-}
-
-fn help_button(cx: &mut Context<SortieWindow>) -> Stateful<Div> {
-    option_button(Palette::current(cx), "open-help")
-        .tooltip(hint(Text::ShortcutsTitle.get(Language::current(cx))))
-        .child("?")
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.toggle_shortcut_help(window, cx);
         }))
 }
 

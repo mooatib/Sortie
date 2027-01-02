@@ -4,11 +4,13 @@ use gpui::{
     App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, ScrollHandle, Stateful,
     Window, div, prelude::*, px,
 };
+use sortie_core::Shortcut;
 use sortie_core::db::{self, recent::recent_folders};
 
 use crate::actions::{ConfirmFolderChoice, NextFolderChoice, PreviousFolderChoice};
 use crate::controls::{check_column, key_hint, menu_row, popup};
 use crate::i18n::{Language, Text};
+use crate::shortcuts::key_text;
 use crate::theme::Palette;
 
 pub const KEY_CONTEXT: &str = "FolderMenu";
@@ -18,11 +20,6 @@ const MENU_WIDTH: f32 = 340.0;
 const SPACE_AROUND_RECENT: f32 = 200.0;
 
 const MIN_RECENT_HEIGHT: f32 = 60.0;
-
-#[cfg(target_os = "macos")]
-const BROWSE_KEY_HINT: &str = "Cmd+O";
-#[cfg(not(target_os = "macos"))]
-const BROWSE_KEY_HINT: &str = "Ctrl+O";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderChoice {
@@ -130,7 +127,7 @@ impl FolderMenu {
                 .debug_selector(|| "folder-browse".into())
                 .child(check_column(false))
                 .child(div().flex_1().child(Text::OpenFolderButton.get(language)))
-                .child(key_hint(palette, BROWSE_KEY_HINT)),
+                .children(key_text(Shortcut::OpenFolder, cx).map(|key| key_hint(palette, key))),
             FolderChoice::ToggleSubfolders => row
                 .debug_selector(|| "toggle-subfolders".into())
                 .child(check_column(self.include_subfolders))
