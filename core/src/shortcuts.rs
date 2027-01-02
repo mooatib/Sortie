@@ -337,8 +337,13 @@ fixed_key_table! {
     MenuPrevious, "up", FOLDER_MENU;
     MenuNext, "down", FOLDER_MENU;
     MenuConfirm, "enter", FOLDER_MENU;
+    SettingsPrevious, "up", SETTINGS;
+    SettingsNext, "down", SETTINGS;
     SettingsLeft, "left", SETTINGS;
     SettingsRight, "right", SETTINGS;
+    SettingsConfirm, "enter", SETTINGS;
+    SettingsReset, "backspace", SETTINGS;
+    SettingsResetForward, "delete", SETTINGS;
 }
 
 impl FixedKey {

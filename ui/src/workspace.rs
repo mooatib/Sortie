@@ -16,8 +16,8 @@ use sortie_core::db::{
 use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, Setting,
-    Settings, SortKey, SortOrder, ThemeChoice, TrackedSettings, keep_items, normalize_tag,
-    read_metadata, reject_items, scan,
+    Settings, ShortcutChange, Shortcuts, SortKey, SortOrder, ThemeChoice, TrackedSettings,
+    keep_items, normalize_tag, read_metadata, reject_items, scan,
 };
 
 use crate::actions::{
@@ -34,7 +34,9 @@ use crate::file_list::{FILMSTRIP_HEIGHT, FileListView, SelectionChanged, ViewMod
 use crate::folder_menu::{FolderChoice, FolderMenu};
 use crate::i18n::{Language, Text, fill};
 use crate::process_panel::{CloseRequested, ProcessPanel, SourcesChanged};
+use crate::settings_screen::SettingsScreen;
 use crate::shortcut_help;
+use crate::shortcuts::use_shortcuts;
 use crate::tag_input::{MAX_SUGGESTIONS, TagInput, TagInputEvent};
 use crate::theme::{Mode, Palette};
 use crate::viewer::ViewerView;
@@ -75,7 +77,7 @@ pub struct SortieWindow {
     details_open: bool,
     shortcut_help_focus: FocusHandle,
     settings_open: bool,
-    theme_setting_focus: FocusHandle,
+    pub(crate) settings_screen: SettingsScreen,
     focus: FocusHandle,
     _appearance_hook: Subscription,
     _quit_hook: Subscription,
@@ -189,7 +191,7 @@ impl SortieWindow {
             details_open: false,
             shortcut_help_focus: cx.focus_handle(),
             settings_open: false,
-            theme_setting_focus: cx.focus_handle(),
+            settings_screen: SettingsScreen::new(cx),
             focus,
             _appearance_hook: appearance_hook,
             _quit_hook: quit_hook,
@@ -268,7 +270,7 @@ impl SortieWindow {
         }
         self.clear_overlays();
         self.settings_open = true;
-        window.focus(&self.theme_setting_focus, cx);
+        self.settings_screen.open(window, cx);
         cx.notify();
     }
 
@@ -425,6 +427,22 @@ impl SortieWindow {
         cx.notify();
     }
 
+    pub(crate) fn change_shortcut(&mut self, change: ShortcutChange, cx: &mut Context<Self>) {
+        self.settings.change(Setting::Shortcut(change));
+        self.shortcuts_changed(cx);
+    }
+
+    pub(crate) fn reset_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.settings.reset_shortcuts();
+        self.shortcuts_changed(cx);
+    }
+
+    fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
+        use_shortcuts(self.shortcuts(), cx);
+        self.save_settings(cx);
+        cx.notify();
+    }
+
     pub(crate) fn system_appearance_changed(
         &mut self,
         appearance: WindowAppearance,
@@ -445,6 +463,7 @@ impl SortieWindow {
     pub fn use_preloaded_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         self.settings.finish_loading(settings);
         self.apply_theme(cx);
+        use_shortcuts(self.shortcuts(), cx);
     }
 
     pub(crate) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
@@ -574,6 +593,7 @@ impl SortieWindow {
             }
         }
         self.apply_theme(cx);
+        use_shortcuts(self.shortcuts(), cx);
         cx.notify();
         self.save_settings(cx);
         if let Some(folder) = self.folder.clone() {
@@ -859,8 +879,13 @@ impl SortieWindow {
         self.settings.current().theme
     }
 
-    pub(crate) fn theme_setting_focus(&self) -> &FocusHandle {
-        &self.theme_setting_focus
+    pub(crate) fn shortcuts(&self) -> &Shortcuts {
+        &self.settings.current().shortcuts
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tag_input(&self) -> &Entity<TagInput> {
+        &self.tag_input
     }
 
     pub(crate) fn list(&self) -> &Entity<FileListView> {
@@ -1080,7 +1105,6 @@ fn photo_note(palette: Palette) -> Div {
 
 impl Render for SortieWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = Language::current(cx);
         let palette = Palette::current(cx);
         div()
             .id("sortie-window")
@@ -1227,11 +1251,7 @@ impl Render for SortieWindow {
                 root.child(settings_screen::render(self, window, cx))
             })
             .when(self.shortcut_help, |root| {
-                root.child(shortcut_help::overlay(
-                    &self.shortcut_help_focus,
-                    language,
-                    palette,
-                ))
+                root.child(shortcut_help::overlay(&self.shortcut_help_focus, cx))
             })
     }
 }

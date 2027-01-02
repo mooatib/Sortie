@@ -8,7 +8,7 @@ use crate::SortieWindow;
 use crate::i18n::Language;
 use crate::theme::Mode;
 
-fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     let bounds = vcx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is laid out"));
@@ -16,12 +16,12 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     settle(vcx);
 }
 
-fn press(vcx: &mut VisualTestContext, keys: &str) {
+pub(super) fn press(vcx: &mut VisualTestContext, keys: &str) {
     vcx.simulate_keystrokes(keys);
     settle(vcx);
 }
 
-fn is_open(vcx: &mut VisualTestContext) -> bool {
+pub(super) fn is_open(vcx: &mut VisualTestContext) -> bool {
     vcx.debug_bounds("settings-screen").is_some()
 }
 

@@ -10,6 +10,7 @@ mod process_panel;
 mod right_panel;
 mod settings_screen;
 mod shortcut_help;
+mod shortcut_settings;
 mod shortcuts;
 mod tag_input;
 mod theme;
