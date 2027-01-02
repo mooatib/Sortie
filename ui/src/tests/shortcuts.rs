@@ -5,7 +5,7 @@ use sortie_core::db;
 use sortie_core::db::settings::{load_settings, save_settings};
 use sortie_core::{Key, Setting, Shortcut, ShortcutChange, Shortcuts, ThemeChoice};
 
-use super::settings_screen::{click, is_open, press};
+use super::settings_screen::{click, is_open, press, release};
 use super::{Fixture, open_window, settle};
 use crate::SortieWindow;
 use crate::i18n::Language;
@@ -517,6 +517,105 @@ fn preloaded_shortcuts_are_bound_before_the_settings_are_loaded(cx: &mut TestApp
     });
     let shown = vcx.update(|_, cx| key_text(Shortcut::ToggleGrid, cx));
     assert_eq!(shown.as_deref(), Some("J"));
+}
+
+fn hold(vcx: &mut VisualTestContext, key: &str) {
+    for _ in 0..3 {
+        vcx.simulate_keystrokes(key);
+        settle(vcx);
+    }
+}
+
+#[gpui::test]
+fn holding_enter_to_start_does_not_record_it(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    open_row(vcx, Shortcut::RunProcess);
+    hold(vcx, "enter");
+    assert!(recording(&view, vcx));
+    release(vcx, "enter");
+    assert!(recording(&view, vcx));
+    assert_eq!(stored_rows(&fx), 0);
+
+    hold(vcx, "enter");
+    assert!(idle(&view, vcx), "Enter is recorded once after its release");
+    assert_eq!(
+        held(&view, vcx, Shortcut::RunProcess).as_deref(),
+        Some("enter")
+    );
+}
+
+#[gpui::test]
+fn holding_a_recorded_enter_leaves_the_question_open(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    open_row(vcx, Shortcut::MarkKeep);
+    press(vcx, "enter");
+    hold(vcx, "enter");
+    assert!(shown(vcx, "shortcut-conflict"));
+    release(vcx, "enter");
+    press(vcx, "left enter");
+    assert_eq!(
+        held(&view, vcx, Shortcut::MarkKeep).as_deref(),
+        Some("enter")
+    );
+    assert_eq!(held(&view, vcx, Shortcut::OpenPhoto), None);
+}
+
+#[gpui::test]
+fn enter_works_again_after_the_window_was_left_while_holding_it(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    vcx.update(|window, _| window.activate_window());
+    settle(vcx);
+    open_row(vcx, Shortcut::RunProcess);
+    hold(vcx, "enter");
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    settle(vcx);
+    press(vcx, "enter");
+    assert_eq!(
+        held(&view, vcx, Shortcut::RunProcess).as_deref(),
+        Some("enter")
+    );
+}
+
+fn break_saving(fx: &Fixture) {
+    db::open(&fx.db)
+        .expect("open")
+        .execute_batch("ALTER TABLE settings RENAME TO hidden")
+        .expect("break saving");
+}
+
+fn repair_saving(fx: &Fixture) {
+    db::open(&fx.db)
+        .expect("open")
+        .execute_batch("ALTER TABLE hidden RENAME TO settings")
+        .expect("repair saving");
+}
+
+#[gpui::test]
+fn a_replaced_key_is_saved_after_a_failed_save(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    give(&view, vcx, Shortcut::MarkKeep, "k");
+    break_saving(&fx);
+    give(&view, vcx, Shortcut::MarkReject, "k");
+    repair_saving(&fx);
+    give(&view, vcx, Shortcut::MarkReject, "k");
+    assert_eq!(stored(&fx, "shortcut.keep").as_deref(), Some("none"));
+    assert_eq!(stored(&fx, "shortcut.reject").as_deref(), Some("k"));
+}
+
+#[gpui::test]
+fn resetting_unchanged_shortcuts_does_nothing(cx: &mut TestAppContext) {
+    let fx = Fixture::new(&["a.jpg"]);
+    let (view, vcx) = ready(cx, &fx);
+    break_saving(&fx);
+    click(vcx, "open-settings");
+    press(vcx, &vec!["down"; Shortcut::ALL.len() + 1].join(" "));
+    press(vcx, "enter");
+    assert!(view.read_with(vcx, |this, _| this.storage_notice().is_none()));
 }
 
 #[gpui::test]

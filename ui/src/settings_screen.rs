@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FocusHandle, KeyContext, KeyDownEvent, ScrollHandle,
-    Stateful, Window, div, prelude::*, px, transparent_black,
+    AnyElement, App, ClickEvent, Context, Div, FocusHandle, KeyContext, KeyDownEvent, KeyUpEvent,
+    ScrollHandle, Stateful, Window, div, prelude::*, px, transparent_black,
 };
-use sortie_core::{Shortcut, ThemeChoice, neighbour};
+use sortie_core::{FixedKey, Key, KeyModifiers, Shortcut, ThemeChoice, neighbour};
 
 use crate::actions::{
     CloseSettings, ConfirmSetting, NextSetting, NextSettingChoice, PreviousSetting,
@@ -62,6 +62,7 @@ pub struct SettingsScreen {
     focus: FocusHandle,
     scroll: ScrollHandle,
     row: SettingRow,
+    confirm_is_down: bool,
     pub edit: Edit,
 }
 
@@ -71,12 +72,14 @@ impl SettingsScreen {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             row: SettingRow::Theme,
+            confirm_is_down: false,
             edit: Edit::Idle,
         }
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut App) {
         self.edit = Edit::Idle;
+        self.release_confirm();
         self.select(SettingRow::Theme);
         window.focus(&self.focus, cx);
     }
@@ -86,6 +89,14 @@ impl SettingsScreen {
         if let Some(position) = items().iter().position(|item| *item == Item::Row(row)) {
             self.scroll.scroll_to_item(position);
         }
+    }
+
+    pub fn press_confirm(&mut self) -> bool {
+        !std::mem::replace(&mut self.confirm_is_down, true)
+    }
+
+    pub fn release_confirm(&mut self) {
+        self.confirm_is_down = false;
     }
 
     pub fn is_recording(&self) -> bool {
@@ -153,6 +164,11 @@ pub fn render(
         }))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             shortcut_settings::record(this, event, cx);
+        }))
+        .on_key_up(cx.listener(|this, event: &KeyUpEvent, _window, _cx| {
+            if releases_confirm(event) {
+                this.settings_screen.release_confirm();
+            }
         }))
         .capture_any_mouse_down(cx.listener(|this, _event, _window, cx| {
             shortcut_settings::stop_recording(this, cx);
@@ -250,7 +266,15 @@ fn step_choice(view: &mut SortieWindow, forward: bool, cx: &mut Context<SortieWi
     }
 }
 
+fn releases_confirm(event: &KeyUpEvent) -> bool {
+    let released = Key::new(KeyModifiers::default(), &event.keystroke.key);
+    released == Some(FixedKey::SettingsConfirm.key())
+}
+
 fn confirm(view: &mut SortieWindow, cx: &mut Context<SortieWindow>) {
+    if !view.settings_screen.press_confirm() {
+        return;
+    }
     if matches!(view.settings_screen.edit, Edit::Asking(_)) {
         shortcut_settings::answer(view, cx);
         return;

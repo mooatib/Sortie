@@ -40,7 +40,7 @@ pub use plan::{
 pub use scan::{ScanOptions, ScanResult, scan};
 pub use selection::Selection;
 pub use session::{Change, FileState, Row, SelectionSummary, Session};
-pub use settings::{Setting, Settings, ThemeChoice, TrackedSettings, neighbour};
+pub use settings::{Setting, Settings, ThemeChoice, TrackedSettings, neighbour, with_newer};
 pub use shortcuts::{
     Conflict, FixedKey, Key, KeyModifiers, KeyPlatform, Place, Shortcut, ShortcutChange, Shortcuts,
 };

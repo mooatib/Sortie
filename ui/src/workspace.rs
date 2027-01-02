@@ -17,7 +17,7 @@ use sortie_core::{CancelFlag, InstanceLock, recover_interrupted};
 use sortie_core::{
     Change, CivilDate, Decision, Filter, Label, Metadata, Rating, ScanOptions, Session, Setting,
     Settings, ShortcutChange, Shortcuts, SortKey, SortOrder, ThemeChoice, TrackedSettings,
-    keep_items, normalize_tag, read_metadata, reject_items, scan,
+    keep_items, normalize_tag, read_metadata, reject_items, scan, with_newer,
 };
 
 use crate::actions::{
@@ -63,7 +63,7 @@ pub struct SortieWindow {
     flush_scheduled: bool,
     settings: TrackedSettings,
     system_mode: Mode,
-    settings_write: Option<Task<Result<(), String>>>,
+    settings_write: Option<Task<Result<(), FailedSave>>>,
     storage_notice: Option<String>,
     list: Entity<FileListView>,
     viewer: Entity<ViewerView>,
@@ -80,6 +80,7 @@ pub struct SortieWindow {
     pub(crate) settings_screen: SettingsScreen,
     focus: FocusHandle,
     _appearance_hook: Subscription,
+    _activation_hook: Subscription,
     _quit_hook: Subscription,
     _instance_lock: Option<InstanceLock>,
     _selection_hook: Subscription,
@@ -99,6 +100,9 @@ impl SortieWindow {
         cx.set_global(Mode::resolve(settings.current().theme, system_mode));
         let appearance_hook = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
+        });
+        let activation_hook = cx.observe_window_activation(window, |this, _window, _cx| {
+            this.settings_screen.release_confirm();
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -194,6 +198,7 @@ impl SortieWindow {
             settings_screen: SettingsScreen::new(cx),
             focus,
             _appearance_hook: appearance_hook,
+            _activation_hook: activation_hook,
             _quit_hook: quit_hook,
             _instance_lock: None,
             _selection_hook: selection_hook,
@@ -792,7 +797,7 @@ impl SortieWindow {
             return;
         }
         self.settings_write =
-            Some(cx.background_spawn(async move { store_settings(&db_path, &unsaved) }));
+            Some(cx.background_spawn(async move { store_settings(&db_path, unsaved) }));
         cx.spawn(async move |this, cx| {
             let finished = poll_fn(|task_cx| {
                 this.update(cx, |this, _| match &mut this.settings_write {
@@ -809,16 +814,20 @@ impl SortieWindow {
         .detach();
     }
 
-    fn finish_settings_write(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn finish_settings_write(&mut self, result: Result<(), FailedSave>, cx: &mut Context<Self>) {
         self.settings_write = None;
-        self.storage_notice = result.err().map(|message| {
+        let changed_during_write = self.settings.has_unsaved();
+        self.storage_notice = result.err().map(|failed| {
+            self.settings.save_failed(failed.settings);
             fill(
                 Text::SaveSettingsFailed.get(Language::current(cx)),
-                &[("error", message.as_str())],
+                &[("error", failed.message.as_str())],
             )
         });
         cx.notify();
-        self.save_settings(cx);
+        if changed_during_write {
+            self.save_settings(cx);
+        }
     }
 
     fn save_settings_on_quit(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
@@ -828,14 +837,15 @@ impl SortieWindow {
         let in_flight = self.settings_write.take();
         let unsaved = self.settings.take_unsaved();
         cx.background_spawn(async move {
-            let earlier = match in_flight {
-                Some(write) => write.await,
-                None => Ok(()),
+            let failed = match in_flight {
+                Some(write) => write.await.err().map(|failed| failed.settings),
+                None => None,
             };
+            let unsaved = with_newer(failed.unwrap_or_default(), unsaved);
             if unsaved.is_empty() {
-                return earlier;
+                return Ok(());
             }
-            store_settings(&db_path, &unsaved)
+            store_settings(&db_path, unsaved).map_err(|failed| failed.message)
         })
     }
 
@@ -931,9 +941,21 @@ pub(crate) async fn within_preload_limit(
         .flatten()
 }
 
-fn store_settings(db_path: &std::path::Path, changed: &[Setting]) -> Result<(), String> {
-    let mut conn = db::open(db_path).map_err(|err| err.to_string())?;
-    save_settings(&mut conn, changed).map_err(|err| err.to_string())
+struct FailedSave {
+    settings: Vec<Setting>,
+    message: String,
+}
+
+fn store_settings(db_path: &std::path::Path, changed: Vec<Setting>) -> Result<(), FailedSave> {
+    write_settings(db_path, &changed).map_err(|err| FailedSave {
+        settings: changed,
+        message: err.to_string(),
+    })
+}
+
+fn write_settings(db_path: &std::path::Path, changed: &[Setting]) -> Result<(), DbError> {
+    let mut conn = db::open(db_path)?;
+    save_settings(&mut conn, changed)
 }
 
 fn recover_database(db_path: &std::path::Path) {

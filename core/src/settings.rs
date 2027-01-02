@@ -110,10 +110,17 @@ fn shortcut_settings(changes: Vec<ShortcutChange>) -> Vec<Setting> {
     changes.into_iter().map(Setting::Shortcut).collect()
 }
 
+#[derive(Debug, Clone)]
+enum Request {
+    Change(Setting),
+    ResetShortcuts,
+}
+
 #[derive(Debug, Default)]
 pub struct TrackedSettings {
     current: Settings,
     unsaved: Vec<Setting>,
+    requested_since_last_save: Vec<Request>,
 }
 
 impl TrackedSettings {
@@ -122,32 +129,50 @@ impl TrackedSettings {
     }
 
     pub fn change(&mut self, setting: Setting) {
-        let to_save = self.current.apply(setting);
-        self.queue(to_save);
+        self.perform(Request::Change(setting));
     }
 
     pub fn reset_shortcuts(&mut self) {
-        let to_save = shortcut_settings(self.current.shortcuts.reset_all());
-        self.queue(to_save);
+        self.perform(Request::ResetShortcuts);
     }
 
     pub fn finish_loading(&mut self, loaded: Settings) {
         self.current = loaded;
-        for setting in self.take_unsaved() {
-            self.change(setting);
+        self.unsaved.clear();
+        for request in std::mem::take(&mut self.requested_since_last_save) {
+            self.perform(request);
         }
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        !self.unsaved.is_empty()
     }
 
     pub fn take_unsaved(&mut self) -> Vec<Setting> {
+        self.requested_since_last_save.clear();
         std::mem::take(&mut self.unsaved)
     }
 
-    fn queue(&mut self, settings: Vec<Setting>) {
-        for setting in settings {
-            self.unsaved.retain(|other| other.key() != setting.key());
-            self.unsaved.push(setting);
-        }
+    pub fn save_failed(&mut self, failed: Vec<Setting>) {
+        self.unsaved = with_newer(failed, std::mem::take(&mut self.unsaved));
     }
+
+    fn perform(&mut self, request: Request) {
+        self.requested_since_last_save.push(request.clone());
+        let to_save = match request {
+            Request::Change(setting) => self.current.apply(setting),
+            Request::ResetShortcuts => shortcut_settings(self.current.shortcuts.reset_all()),
+        };
+        self.unsaved = with_newer(std::mem::take(&mut self.unsaved), to_save);
+    }
+}
+
+pub fn with_newer(mut settings: Vec<Setting>, newer: Vec<Setting>) -> Vec<Setting> {
+    for setting in newer {
+        settings.retain(|other| other.key() != setting.key());
+        settings.push(setting);
+    }
+    settings
 }
 
 pub fn neighbour<T: Copy + PartialEq>(choices: &[T], current: T, forward: bool) -> Option<T> {
@@ -258,6 +283,41 @@ mod tests {
         assert_eq!(settings.current().theme, ThemeChoice::Dark);
         let restarted = Settings::from_saved(settings.take_unsaved());
         assert_eq!(restarted.shortcuts, settings.current().shortcuts);
+    }
+
+    #[test]
+    fn a_key_displaced_only_before_loading_keeps_its_saved_key() {
+        let mut settings = TrackedSettings::default();
+        settings.change(shortcut(Shortcut::MarkKeep, Some("x")));
+        assert_eq!(held(&settings, Shortcut::MarkReject), None);
+        settings.finish_loading(Settings::from_saved([shortcut(
+            Shortcut::MarkReject,
+            Some("j"),
+        )]));
+        assert_eq!(held(&settings, Shortcut::MarkKeep).as_deref(), Some("x"));
+        assert_eq!(held(&settings, Shortcut::MarkReject).as_deref(), Some("j"));
+        assert_eq!(
+            settings.take_unsaved(),
+            vec![shortcut(Shortcut::MarkKeep, Some("x"))]
+        );
+    }
+
+    #[test]
+    fn a_failed_save_is_queued_again_without_undoing_newer_changes() {
+        let mut settings = TrackedSettings::default();
+        settings.change(theme(ThemeChoice::Light));
+        settings.change(shortcut(Shortcut::MarkKeep, Some("k")));
+        let failed = settings.take_unsaved();
+        settings.change(theme(ThemeChoice::Dark));
+        settings.save_failed(failed);
+        assert_eq!(
+            settings.take_unsaved(),
+            vec![
+                shortcut(Shortcut::MarkKeep, Some("k")),
+                theme(ThemeChoice::Dark)
+            ]
+        );
+        assert!(!settings.has_unsaved());
     }
 
     #[test]

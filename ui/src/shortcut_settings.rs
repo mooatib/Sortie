@@ -66,6 +66,9 @@ pub fn record(view: &mut SortieWindow, event: &KeyDownEvent, cx: &mut Context<So
     let Some(key) = recorded_key(&event.keystroke) else {
         return;
     };
+    if key == FixedKey::SettingsConfirm.key() && !view.settings_screen.press_confirm() {
+        return;
+    }
     if key == FixedKey::Close.key() {
         stop_recording(view, cx);
         return;
@@ -86,7 +89,17 @@ pub fn reset(view: &mut SortieWindow, shortcut: Shortcut, cx: &mut Context<Sorti
 pub fn reset_all(view: &mut SortieWindow, cx: &mut Context<SortieWindow>) {
     view.settings_screen.edit = Edit::Idle;
     view.settings_screen.select(SettingRow::ResetAll);
-    view.reset_shortcuts(cx);
+    if all_default(view) {
+        cx.notify();
+    } else {
+        view.reset_shortcuts(cx);
+    }
+}
+
+fn all_default(view: &SortieWindow) -> bool {
+    Shortcut::ALL
+        .iter()
+        .all(|shortcut| view.shortcuts().is_default(*shortcut))
 }
 
 fn find_conflict(view: &SortieWindow, change: &ShortcutChange) -> Option<Conflict> {
@@ -347,9 +360,7 @@ pub fn reset_all_row(view: &SortieWindow, window: &Window, cx: &mut Context<Sort
     let focused = view
         .settings_screen
         .shows_focus(SettingRow::ResetAll, window);
-    let unchanged = Shortcut::ALL
-        .iter()
-        .all(|shortcut| view.shortcuts().is_default(*shortcut));
+    let unchanged = all_default(view);
     focus_border(div(), palette, focused)
         .max_w(px(ROW_MAX_WIDTH))
         .flex()
