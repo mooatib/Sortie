@@ -19,7 +19,7 @@ impl Mode {
 
     pub fn resolve(choice: ThemeChoice, system: Self) -> Self {
         match choice {
-            ThemeChoice::Device => system,
+            ThemeChoice::System => system,
             ThemeChoice::Light => Self::Light,
             ThemeChoice::Dark => Self::Dark,
         }
@@ -265,9 +265,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_device_choice_depends_on_the_system() {
+    fn only_the_system_choice_follows_the_system() {
         for system in [Mode::Light, Mode::Dark] {
-            assert_eq!(Mode::resolve(ThemeChoice::Device, system), system);
+            assert_eq!(Mode::resolve(ThemeChoice::System, system), system);
             assert_eq!(Mode::resolve(ThemeChoice::Light, system), Mode::Light);
             assert_eq!(Mode::resolve(ThemeChoice::Dark, system), Mode::Dark);
         }

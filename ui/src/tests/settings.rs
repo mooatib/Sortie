@@ -82,11 +82,11 @@ fn a_theme_changed_before_the_settings_are_loaded_is_kept(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn an_invalid_saved_theme_starts_with_the_device_theme(cx: &mut TestAppContext) {
+fn an_invalid_saved_theme_starts_with_the_system_theme(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg"]);
     let (_, vcx) = open_window(cx, &fx);
     settle(vcx);
-    let device = mode(vcx);
+    let system = mode(vcx);
     db::open(&fx.db)
         .expect("open")
         .execute(
@@ -97,7 +97,7 @@ fn an_invalid_saved_theme_starts_with_the_device_theme(cx: &mut TestAppContext) 
 
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
-    assert_eq!(mode(vcx), device);
+    assert_eq!(mode(vcx), system);
     assert_eq!(notice(&view, vcx), None);
 }
 
@@ -233,7 +233,7 @@ fn a_saved_theme_is_shown_before_the_settings_are_loaded(cx: &mut TestAppContext
 #[gpui::test]
 fn the_stored_choice_replaces_an_outdated_preloaded_one(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg"]);
-    store_theme(&fx, ThemeChoice::Device);
+    store_theme(&fx, ThemeChoice::System);
     let db = fx.db.clone();
     let (_, vcx) = cx.add_window_view(|window, cx| {
         let mut view = SortieWindow::new(window, cx, Some(db), None);
@@ -263,12 +263,12 @@ fn a_change_made_during_startup_wins_over_the_preloaded_choice(cx: &mut TestAppC
             },
             cx,
         );
-        view.choose_theme(ThemeChoice::Device, cx);
+        view.choose_theme(ThemeChoice::System, cx);
         view
     });
     settle(vcx);
     assert_eq!(mode(vcx), Mode::Light);
-    assert_eq!(saved_theme(&fx), ThemeChoice::Device);
+    assert_eq!(saved_theme(&fx), ThemeChoice::System);
 }
 
 #[gpui::test]
@@ -306,7 +306,7 @@ fn change_system_theme(
 }
 
 #[gpui::test]
-fn the_device_choice_follows_system_changes(cx: &mut TestAppContext) {
+fn the_system_choice_follows_system_changes(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg"]);
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
@@ -315,11 +315,11 @@ fn the_device_choice_follows_system_changes(cx: &mut TestAppContext) {
     assert_eq!(mode(vcx), Mode::Dark);
     change_system_theme(&view, vcx, WindowAppearance::VibrantLight);
     assert_eq!(mode(vcx), Mode::Light);
-    assert_eq!(saved_theme(&fx), ThemeChoice::Device);
+    assert_eq!(saved_theme(&fx), ThemeChoice::System);
 }
 
 #[gpui::test]
-fn light_and_dark_ignore_system_changes_until_device_is_chosen(cx: &mut TestAppContext) {
+fn light_and_dark_ignore_system_changes_until_system_is_chosen(cx: &mut TestAppContext) {
     let fx = Fixture::new(&["a.jpg"]);
     let (view, vcx) = open_window(cx, &fx);
     settle(vcx);
@@ -334,7 +334,7 @@ fn light_and_dark_ignore_system_changes_until_device_is_chosen(cx: &mut TestAppC
         assert_eq!(mode(vcx), chosen, "{choice:?}");
         assert_eq!(saved_theme(&fx), choice);
 
-        view.update(vcx, |this, cx| this.choose_theme(ThemeChoice::Device, cx));
+        view.update(vcx, |this, cx| this.choose_theme(ThemeChoice::System, cx));
         assert_eq!(mode(vcx), Mode::from_appearance(opposite), "{choice:?}");
     }
 }

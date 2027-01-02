@@ -1,17 +1,17 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeChoice {
     #[default]
-    Device,
+    System,
     Light,
     Dark,
 }
 
 impl ThemeChoice {
-    pub const ALL: [Self; 3] = [Self::Device, Self::Light, Self::Dark];
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
     fn stored(self) -> &'static str {
         match self {
-            Self::Device => "device",
+            Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
         }

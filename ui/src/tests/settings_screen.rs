@@ -58,12 +58,12 @@ fn arrows_choose_and_save_each_theme(cx: &mut TestAppContext) {
     press(vcx, "secondary-,");
     assert!(is_open(vcx));
     for (key, expected, shown) in [
-        ("left", ThemeChoice::Device, Mode::Dark),
+        ("left", ThemeChoice::System, Mode::Dark),
         ("right", ThemeChoice::Light, Mode::Light),
         ("right", ThemeChoice::Dark, Mode::Dark),
         ("right", ThemeChoice::Dark, Mode::Dark),
         ("left", ThemeChoice::Light, Mode::Light),
-        ("left", ThemeChoice::Device, Mode::Dark),
+        ("left", ThemeChoice::System, Mode::Dark),
     ] {
         press(vcx, key);
         assert_eq!(choice(&view, vcx), expected);
@@ -86,7 +86,7 @@ fn clicks_open_choose_and_close_in_both_languages(cx: &mut TestAppContext) {
         for (selector, expected) in [
             ("theme-dark", ThemeChoice::Dark),
             ("theme-light", ThemeChoice::Light),
-            ("theme-device", ThemeChoice::Device),
+            ("theme-system", ThemeChoice::System),
         ] {
             click(vcx, selector);
             assert_eq!(choice(&view, vcx), expected);

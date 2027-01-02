@@ -1,14 +1,14 @@
-# Task: sortie-59-settings-screen — Settings screen with theme choice: Light, Dark or Device
+# Task: sortie-59-settings-screen — Settings screen with theme choice: Light, Dark or System
 
 ## Goal
 
-A Settings screen, opened from the top bar or by `Ctrl-,` / `Cmd-,` and closed with Escape, where the theme can be set to Light, Dark or Device. Theme is its first setting; SORTIE-60 and later items add to it.
+A Settings screen, opened from the top bar or by `Ctrl-,` / `Cmd-,` and closed with Escape, where the theme can be set to Light, Dark or System. Theme is its first setting; SORTIE-60 and later items add to it.
 
 ## Decisions
 
 - Stacked on `feat/sortie-58-settings` (PR #79), which adds the saved settings. Merge that PR first.
-- Device is the default. With Device, the theme follows system changes while the app runs. With Light or Dark, system changes have no effect.
-- `Ctrl-T` / `Cmd-T` and the theme button in the top bar are removed. Both silently replaced Device with Light or Dark, and the Settings screen covers the choice. This changes the ticket's proposal to keep the shortcut.
+- System is the default (called Device in the ticket and in SORTIE-58; renamed here, including the stored value). With System, the theme follows system changes while the app runs. With Light or Dark, system changes have no effect.
+- `Ctrl-T` / `Cmd-T` and the theme button in the top bar are removed. Both silently replaced System with Light or Dark, and the Settings screen covers the choice. This changes the ticket's proposal to keep the shortcut.
 - The saved theme is read in the background before the window opens, so the other theme never flashes. The wait is capped: if the database is slow or unreadable, the window opens with the system theme and the normal load applies the saved theme later.
 - On the Settings screen, Left / Right change the focused setting. The theme setting has focus when the screen opens.
 
@@ -44,8 +44,8 @@ none
 
 - Choosing a theme applies it at once and it is kept after a restart
 - With Light or Dark chosen, a system theme change has no effect
-- With Device chosen, a system theme change updates the app without a restart
-- Choosing Device applies the current system theme at once
+- With System chosen, a system theme change updates the app without a restart
+- Choosing System applies the current system theme at once
 - A saved Light or Dark theme is applied before the first frame
 - The screen is fully usable by keyboard, in English and French, and uses the shared controls
 - Browsing and decision shortcuts do nothing while the screen is open, and focus returns to the window when it closes

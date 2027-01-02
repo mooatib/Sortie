@@ -102,7 +102,7 @@ fn theme_setting(view: &SortieWindow, window: &Window, cx: &mut Context<SortieWi
 
 fn theme_option(choice: ThemeChoice) -> (&'static str, Text) {
     match choice {
-        ThemeChoice::Device => ("theme-device", Text::ThemeDevice),
+        ThemeChoice::System => ("theme-system", Text::ThemeSystem),
         ThemeChoice::Light => ("theme-light", Text::ThemeLight),
         ThemeChoice::Dark => ("theme-dark", Text::ThemeDark),
     }
